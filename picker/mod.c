@@ -24,6 +24,7 @@ static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
 #define MAIN_FN(ret, off, ...) ((ret (*)(__VA_ARGS__))(main_base() + (off)))
 
 #include "names.inc"   /* CUP_NAMES[16], COURSE_NAMES[64]: UTF-16, generated */
+#include "navigation.h"
 
 // ---- addresses in main (4.0.1, build 158C0C73...) ----
 #define FN_SETCUP        0x43BB68  /* Control_CupButton::setCup(ECup const&, DLCState const&) */
@@ -125,6 +126,7 @@ static void show_cup_icon(void *button, int custom) {
 #define LAYOUT_ROOT_PANE 0x18
 #define BUTTON_CUP_ID 0x3D0
 #define PANE_POSITION 0x30
+#define PANE_HEIGHT 0x54
 #define PANE_FLAGS 0x58
 #define PANE_VISIBLE 1u
 #define PANE_MATRIX_DIRTY (1u << 4)
@@ -157,6 +159,39 @@ static void place_pane(void *pane, struct PanePoint point) {
 
 static void native_set_cup(void *button, int cup, int state) {
     MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, &cup, &state);
+}
+
+static void show_pane(void *pane, int visible) {
+    u8 *flags = (u8 *)pane + PANE_FLAGS;
+    *flags = (*flags & ~PANE_VISIBLE) | (visible ? PANE_VISIBLE : 0);
+}
+
+static void update_navigation_hints(void *page, int state) {
+    void *control = *(void **)((char *)page + PAGE_LAYOUT_CONTROL);
+    if (!control)
+        return;
+    void *arrows = find_pane(control, "N_CTGP_Arrows_00");
+    void *switch_hint = find_pane(control, "N_CTGP_X_00");
+    if (!arrows || !switch_hint)
+        return;
+    show_pane(arrows, state == 0);
+    show_pane(switch_hint, state == 0 || state == 1);
+    static const char *const backgrounds[] = {"P_UndrBase_L_00", "P_UndrBase_R_00"};
+    for (int i = 0; i < 2; i++) {
+        void *background = find_pane(control, backgrounds[i]);
+        if (background) {
+            // The game animates the whole L/R group, including on Booster.
+            // Hide its backing panes there so they cannot overlap the X tabs.
+            if (state == 0 || state == 1)
+                show_pane(background, state == 0);
+            float *height = (float *)((char *)background + PANE_HEIGHT);
+            float target = state == 0 ? 94.0f : 62.0f;
+            if (*height != target) {
+                *height = target;
+                *((u8 *)background + PANE_FLAGS) |= PANE_MATRIX_DIRTY;
+            }
+        }
+    }
 }
 
 static void restore_edges(struct PickerEdges *edges) {
@@ -423,6 +458,7 @@ u32 on_input(void *page, void *controller) {
             show_cup_icon(button, cup - CUSTOM_BASE);
     }
     int state = *(int *)((char *)page + 0x124);
+    update_navigation_hints(page, state);
     // X flips between the retail/CTGP grid and the Booster page, which is what
     // the stock shoulder buttons did (state 0 = grid, state 1 = Booster page).
     if ((state == 0 || state == 1) && (trigger & X_BUTTON))

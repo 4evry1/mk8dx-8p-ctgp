@@ -14,7 +14,21 @@ u32 call_slot(void *handle, const char *path, int mode, void *slot) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 3) {
+        unsigned char stock[0x4000], expected[0x4000];
+        FILE *input = fopen(argv[1], "rb"), *output = fopen(argv[2], "rb");
+        assert(input && output);
+        size_t stock_size = fread(stock, 1, sizeof stock, input);
+        size_t expected_size = fread(expected, 1, sizeof expected, output);
+        assert(stock_size < sizeof stock && expected_size < sizeof expected);
+        fclose(input);
+        fclose(output);
+        const unsigned char *patched = navigation_layout(stock);
+        assert(patched != stock && memcmp(patched, expected, expected_size) == 0);
+        stock[stock_size - 1] ^= 1;
+        assert(navigation_layout(stock) == stock);
+    }
     for (int first = 0; first < COLUMNS; first++) {
         for (int row = 0; row < 2; row++) {
             assert(grid_cup(first, row, -1) == grid_cup((first + COLUMNS - 1) % COLUMNS, row, 0));
