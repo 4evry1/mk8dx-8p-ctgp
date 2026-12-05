@@ -1,26 +1,27 @@
 # Eight-player CTGP Deluxe on Switch 1
 
-Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original Nintendo Switch. It combines local eight-player split screen with 16 extra CTGP cups, 64 custom courses, source tabs on the course cards, and CTGP’s regular and final-lap race music. The title and menus use stock game audio.
+Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original Nintendo Switch. It combines local eight-player split screen with 16 extra CTGP cups, 64 custom courses, source tabs on the course cards, and CTGP’s regular and final-lap race music. The extended cup grid has L/R hints and partial previews of the neighboring cup columns. The title and menus use stock game audio.
 
 ## What you need
 
 - An original Switch already set up with [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), and eight compatible controllers for full split screen.
 - Separate, unmodified NSP dumps of your own Mario Kart 8 Deluxe base game and its **4.0.1 update (`v1507328`)**. If the game is already installed on your Switch, [DBI’s Installed games MTP storage](https://github.com/rashevskyv/dbi#run-mtp-responder) can export the base and update separately. Use your own Booster Course Pass DLC if you want those retail cups.
 - Your local copy of [CTGP Deluxe 1.1.1](https://www.ctgpdx.com/download), as the ZIP with its RomFS tree or as an MSP containing `romfs.bin`. The official standalone CTGP release targets 3.0.3. This installer builds its own 4.0.1 overlay from the archive.
-- Python 3.11 or newer, [Zig 0.17.1](https://pypi.org/project/ziglang/0.17.1/), and about 6 GiB free on both the computer and SD card for the overlay.
+- Python 3.11 or newer and about 6 GiB free on both the computer and SD card for the overlay.
 
 Keep the game dumps, CTGP archive and generated bundle on your computer. The repository contains installer and compatibility code. The builder checks the title metadata and full program checksums of the supported NSPs, then selects the required files from your CTGP archive. Console keys are unnecessary.
 
 ## Build the bundle
 
-Run these commands from the repository folder. The `build` command works as a single line in a shell or PowerShell. Use your own file paths.
+Download `mk8dx-8p-ctgp-v0.1.0.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.0) and extract it. It includes the prebuilt picker module and both patches. Run this from the extracted folder with your own paths in a shell or PowerShell.
 
 ```sh
-python -m pip install ziglang==0.17.1
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"
 ```
 
-Use a Python virtual environment if your system manages its Python packages. You can also point `--zig` at an installed Zig 0.17.1 executable. The builder downloads the pinned [mk8dx-8p v0.1.0 release](https://github.com/LorenzoMorelli/mk8dx-8p/releases/tag/v0.1.0) and checks its SHA-256. Pass `--eight-player-zip` with the original release ZIP to build offline. The output folder must be new.
+The builder checks the SHA-256 of the bundled patches and downloads the pinned [mk8dx-8p v0.1.0 release](https://github.com/LorenzoMorelli/mk8dx-8p/releases/tag/v0.1.0). Pass `--eight-player-zip` with that upstream ZIP to build offline. The output folder must be new.
+
+If you cloned the source, you can pass `--patch-zip` with the separate `mk8dx-8p-ctgp-patches.zip` from the release. To compile the patches yourself, install [Zig 0.17.1](https://pypi.org/project/ziglang/0.17.1/) with `python -m pip install ziglang==0.17.1` and run the original build command from the clone. The optional `--zig` points at an installed Zig executable.
 
 ## Install on your Switch
 
@@ -31,7 +32,7 @@ Use a Python virtual environment if your system manages its Python packages. You
    python -m ctgp_install install --bundle "out/switch" --sd-root "/path/to/SD"
    ```
 
-3. Eject the card, boot Atmosphère, and launch the game. Pair the controllers, select **Multiplayer → 8P → Grand Prix**, then use **L/R** at the cup picker. From Mushroom Cup, six **R** presses reach Boo Cup. **X** switches to or from the Booster Course Pass cups. Omatsuri Circuit in Boo Cup is the smoke test for the CTGP track and its final-lap music.
+3. Eject the card, boot Atmosphère, and launch the game. Pair the controllers and select **Multiplayer → 8P → Grand Prix** or **VS Race**. The side **L/R** hints scroll one cup column. From Mushroom Cup, six **R** presses reach Boo Cup. **X** switches to or from the Booster Course Pass cups. Omatsuri Circuit in Boo Cup is the smoke test for the CTGP track and its final-lap music.
 
 On Windows or macOS, or when using DBI’s USB SD storage, copy the three folders listed below from the bundle to the corresponding places under the SD card’s `atmosphere` directory. First back up any existing folders at those destinations and any other patches for build ID `158C0C7399AABD7BF83795C2EF3484C7`, including IPS filenames with trailing zeros. Copy the title folder first, the graphics patch second and the picker patch last. Verify a mounted card with the command below. Each overlay file fits on FAT32.
 
