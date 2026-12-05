@@ -12,6 +12,7 @@
     .hidden shim_setnext_entry
     .hidden shim_input
     .hidden shim_open
+    .hidden shim_navigation_layout
     .hidden call_slot
 
 // Jump to main+off (x16/x17 are scratch).
@@ -107,6 +108,25 @@ shim_input:
     .global shim_open
 shim_open:
     b       open_hook
+
+// Entry to the stock BFLYT builder. Only its layout argument (x3) changes.
+    .global shim_navigation_layout
+shim_navigation_layout:
+    stp     x0, x1, [sp, #-0x50]!
+    stp     x2, x18, [sp, #0x10]
+    stp     x4, x5, [sp, #0x20]
+    stp     x6, x7, [sp, #0x30]
+    stp     x8, x30, [sp, #0x40]
+    mov     x0, x3
+    bl      navigation_layout
+    mov     x3, x0
+    ldp     x8, x30, [sp, #0x40]
+    ldp     x6, x7, [sp, #0x30]
+    ldp     x4, x5, [sp, #0x20]
+    ldp     x2, x18, [sp, #0x10]
+    ldp     x0, x1, [sp], #0x50
+    stp     x28, x27, [sp, #-0x60]!
+    MAIN_JUMP 0x5908AC
 
 // call_slot(a0, a1, a2, slot): what a PLT stub does, for an arbitrary GOT slot.
     .global call_slot

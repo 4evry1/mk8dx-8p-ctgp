@@ -1,6 +1,6 @@
 # Eight-player CTGP Deluxe on Switch 1
 
-Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original Nintendo Switch. It combines local eight-player split screen with 16 extra CTGP cups, 64 custom courses, source tabs on the course cards, and CTGP’s regular and final-lap race music. The extended cup grid has L/R hints and partial previews of the neighboring cup columns. The title and menus use stock game audio.
+Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original Nintendo Switch. It combines local eight-player split screen with 16 extra CTGP cups, 64 custom courses, source tabs on the course cards, and CTGP’s regular and final-lap race music. CTGP’s original yellow arrows and side tabs point to the neighboring cup columns, and X hints mark the switch to and from the Booster Course Pass. The title and menus use stock game audio.
 
 ## What you need
 
@@ -9,11 +9,11 @@ Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original N
 - Your local copy of [CTGP Deluxe 1.1.1](https://www.ctgpdx.com/download), as the ZIP with its RomFS tree or as an MSP containing `romfs.bin`. The official standalone CTGP release targets 3.0.3. This installer builds its own 4.0.1 overlay from the archive.
 - Python 3.11 or newer and about 6 GiB free on both the computer and SD card for the overlay.
 
-Keep the game dumps, CTGP archive and generated bundle on your computer. The repository contains installer and compatibility code. The builder checks the title metadata and full program checksums of the supported NSPs, then selects the required files from your CTGP archive. Console keys are unnecessary.
+Keep the game dumps, CTGP archive and generated bundle on your computer. The repository contains installer and compatibility code. The builder checks the title metadata and full program checksums of the supported NSPs, then selects the required files, including the original navigation arrow texture, from your CTGP archive. Console keys are unnecessary.
 
 ## Build the bundle
 
-Download `mk8dx-8p-ctgp-v0.1.0.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.0) and extract it. It includes the prebuilt picker module and both patches. Run this from the extracted folder with your own paths in a shell or PowerShell.
+Download `mk8dx-8p-ctgp-v0.1.1.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.1) and extract it. It includes the prebuilt picker module and both patches. Run this from the extracted folder with your own paths in a shell or PowerShell.
 
 ```sh
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"

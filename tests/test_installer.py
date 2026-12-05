@@ -12,6 +12,7 @@ from ctgp_install.archives import Pfs, ZipRomFs
 from ctgp_install.__main__ import verify_nsp
 from ctgp_install.assets import resource_paths
 from ctgp_install.layout import BUILD_ID
+from ctgp_install.navigation_assets import extract_arrow
 from ctgp_install import prebuilt
 from ctgp_install.publication import identity_at, linux_renamer
 from ctgp_install.sd import PACKAGE_MANIFEST, PAYLOAD_ROOTS, install, seal, verify
@@ -75,6 +76,26 @@ class InstallerTests(unittest.TestCase):
         city_lighting = 'Course/CT_20/course.bgenv'
         assets = [final_lap, city_lighting, 'Audio/Resource/Stream/BGM_TITLE.bfstm']
         self.assertEqual(list(resource_paths(assets)), [(final_lap, final_lap)])
+
+    def test_ctgp_arrow_is_taken_from_the_original_back_button(self):
+        def sarc(content, name=None):
+            names = (name.encode('ascii') + b'\0') if name else b''
+            start = 56 + len(names)
+            return (struct.pack('<4sHHIII', b'SARC', 20, 0xfeff, start + len(content), start, 0x100)
+                    + struct.pack('<4sHHI4I', b'SFAT', 12, 1, 0x65, 0, bool(name) << 24, 0, len(content))
+                    + struct.pack('<4sHH', b'SFNT', 8, 0) + names + content)
+
+        original = b'BNTX' + bytes(8)
+        nested = sarc(original)
+        chunks = [nested[i:i + 8] for i in range(0, len(nested), 8)]
+        yaz = struct.pack('>4sI8x', b'Yaz0', len(nested)) + b''.join(b'\xff' + chunk for chunk in chunks)
+        packed = sarc(yaz, 'cm_L_BackBtn_00.szs')
+        with patch('ctgp_install.navigation_assets.BACK_ARROW_BNTX_SHA256', sha256(original).hexdigest()):
+            self.assertEqual(extract_arrow(packed), original)
+            with self.assertRaisesRegex(ValueError, 'SARC'):
+                extract_arrow(packed[:-1])
+        with self.assertRaisesRegex(ValueError, 'arrow texture'):
+            extract_arrow(packed)
 
     def test_prebuilt_patches_are_copied_without_compiling(self):
         patch_zip = self.root / prebuilt.ARCHIVE_NAME

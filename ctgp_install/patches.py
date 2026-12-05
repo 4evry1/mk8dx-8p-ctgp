@@ -37,6 +37,7 @@ MAIN_PATCHES = [
     (0x41FE64, 'b', 'shim_setnext_entry'),  # ui::SetNextCourse entry: decide whether the next race is a CTGP course
     (0x496700, 'bl', 'shim_input'),  # onUpdateRun_: L/R slide the cup grid
     (0xB53D30, 'b', 'shim_open'),  # PLT stub of nn::fs::OpenFile: course file redirect
+    (0x5908A8, 'b', 'shim_navigation_layout'),  # native BFLYT builder: add picker navigation cues
 ]
 
 

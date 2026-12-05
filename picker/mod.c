@@ -24,6 +24,7 @@ static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
 #define MAIN_FN(ret, off, ...) ((ret (*)(__VA_ARGS__))(main_base() + (off)))
 
 #include "names.inc"   /* CUP_NAMES[16], COURSE_NAMES[64]: UTF-16, generated */
+#include "navigation.h"
 
 // ---- addresses in main (4.0.1, build 158C0C73...) ----
 #define FN_SETCUP        0x43BB68  /* Control_CupButton::setCup(ECup const&, DLCState const&) */
@@ -53,6 +54,7 @@ void *g_preview_tex[64]; // CTGP course preview pictures, loaded at boot
 int g_title_cup;         // cup changeCup_ is currently filling in
 int g_course_slot;      // which of the 4 course buttons changeCup_ is filling
 static int card_course = -1;
+static void *navigation_arrow;
 
 // Race setup publishes the selected cup to asynchronous file opens.
 static void set_series_cup(int cup) {
@@ -157,6 +159,42 @@ static void place_pane(void *pane, struct PanePoint point) {
 
 static void native_set_cup(void *button, int cup, int state) {
     MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, &cup, &state);
+}
+
+static void show_pane(void *pane, int visible) {
+    u8 *flags = (u8 *)pane + PANE_FLAGS;
+    *flags = (*flags & ~PANE_VISIBLE) | (visible ? PANE_VISIBLE : 0);
+}
+
+static void update_navigation_hints(void *page, int state) {
+    void *control = *(void **)((char *)page + PAGE_LAYOUT_CONTROL);
+    if (!control)
+        return;
+    void *arrows = find_pane(control, "N_CTGP_Arrows_00");
+    void *switch_hint = find_pane(control, "N_CTGP_X_00");
+    if (!arrows || !switch_hint)
+        return;
+    int show_arrows = state == 0 && navigation_arrow;
+    if (show_arrows && !(*((u8 *)arrows + PANE_FLAGS) & PANE_VISIBLE)) {
+        void *left = find_pane(control, "P_CTGP_Arrow_L_00");
+        void *right = find_pane(control, "P_CTGP_Arrow_R_00");
+        if (left && right) {
+            MAIN_FN(void, FN_SETPANETEX, void *, void *, int)(left, navigation_arrow, 0);
+            MAIN_FN(void, FN_SETPANETEX, void *, void *, int)(right, navigation_arrow, 0);
+        } else {
+            show_arrows = 0;
+        }
+    }
+    show_pane(arrows, show_arrows);
+    show_pane(switch_hint, state == 0 || state == 1);
+    static const char *const backgrounds[] = {"P_UndrBase_L_00", "P_UndrBase_R_00"};
+    for (int i = 0; i < 2; i++) {
+        void *background = find_pane(control, backgrounds[i]);
+        // The game animates the parent stock group. Hide only its children
+        // when the CTGP artwork or the X control takes their place.
+        if (background && (state == 0 || state == 1))
+            show_pane(background, state == 0 && !show_arrows);
+    }
 }
 
 static void restore_edges(struct PickerEdges *edges) {
@@ -335,6 +373,8 @@ void *load_tail(void *course_tex, int *course_id, int load) {
             names[SPARE_COURSE_ID + 1] = PICT_NAMES[ct];
             g_preview_tex[ct] = get_tex(course_tex, &spare, 1);
         }
+        names[SPARE_COURSE_ID + 1] = "CTGPArrow_00";
+        navigation_arrow = get_tex(course_tex, &spare, 1);
         names[SPARE_COURSE_ID + 1] = saved;
     }
     return result;
@@ -423,6 +463,7 @@ u32 on_input(void *page, void *controller) {
             show_cup_icon(button, cup - CUSTOM_BASE);
     }
     int state = *(int *)((char *)page + 0x124);
+    update_navigation_hints(page, state);
     // X flips between the retail/CTGP grid and the Booster page, which is what
     // the stock shoulder buttons did (state 0 = grid, state 1 = Booster page).
     if ((state == 0 || state == 1) && (trigger & X_BUTTON))
