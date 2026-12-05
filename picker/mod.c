@@ -54,6 +54,7 @@ void *g_preview_tex[64]; // CTGP course preview pictures, loaded at boot
 int g_title_cup;         // cup changeCup_ is currently filling in
 int g_course_slot;      // which of the 4 course buttons changeCup_ is filling
 static int card_course = -1;
+static void *navigation_arrow;
 
 // Race setup publishes the selected cup to asynchronous file opens.
 static void set_series_cup(int cup) {
@@ -126,7 +127,6 @@ static void show_cup_icon(void *button, int custom) {
 #define LAYOUT_ROOT_PANE 0x18
 #define BUTTON_CUP_ID 0x3D0
 #define PANE_POSITION 0x30
-#define PANE_HEIGHT 0x54
 #define PANE_FLAGS 0x58
 #define PANE_VISIBLE 1u
 #define PANE_MATRIX_DIRTY (1u << 4)
@@ -174,23 +174,26 @@ static void update_navigation_hints(void *page, int state) {
     void *switch_hint = find_pane(control, "N_CTGP_X_00");
     if (!arrows || !switch_hint)
         return;
-    show_pane(arrows, state == 0);
+    int show_arrows = state == 0 && navigation_arrow;
+    if (show_arrows && !(*((u8 *)arrows + PANE_FLAGS) & PANE_VISIBLE)) {
+        void *left = find_pane(control, "P_CTGP_Arrow_L_00");
+        void *right = find_pane(control, "P_CTGP_Arrow_R_00");
+        if (left && right) {
+            MAIN_FN(void, FN_SETPANETEX, void *, void *, int)(left, navigation_arrow, 0);
+            MAIN_FN(void, FN_SETPANETEX, void *, void *, int)(right, navigation_arrow, 0);
+        } else {
+            show_arrows = 0;
+        }
+    }
+    show_pane(arrows, show_arrows);
     show_pane(switch_hint, state == 0 || state == 1);
     static const char *const backgrounds[] = {"P_UndrBase_L_00", "P_UndrBase_R_00"};
     for (int i = 0; i < 2; i++) {
         void *background = find_pane(control, backgrounds[i]);
-        if (background) {
-            // The game animates the whole L/R group, including on Booster.
-            // Hide its backing panes there so they cannot overlap the X tabs.
-            if (state == 0 || state == 1)
-                show_pane(background, state == 0);
-            float *height = (float *)((char *)background + PANE_HEIGHT);
-            float target = state == 0 ? 94.0f : 62.0f;
-            if (*height != target) {
-                *height = target;
-                *((u8 *)background + PANE_FLAGS) |= PANE_MATRIX_DIRTY;
-            }
-        }
+        // The game animates the parent stock group. Hide only its children
+        // when the CTGP artwork or the X control takes their place.
+        if (background && (state == 0 || state == 1))
+            show_pane(background, state == 0 && !show_arrows);
     }
 }
 
@@ -370,6 +373,8 @@ void *load_tail(void *course_tex, int *course_id, int load) {
             names[SPARE_COURSE_ID + 1] = PICT_NAMES[ct];
             g_preview_tex[ct] = get_tex(course_tex, &spare, 1);
         }
+        names[SPARE_COURSE_ID + 1] = "CTGPArrow_00";
+        navigation_arrow = get_tex(course_tex, &spare, 1);
         names[SPARE_COURSE_ID + 1] = saved;
     }
     return result;

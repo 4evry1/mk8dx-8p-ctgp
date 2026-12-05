@@ -10,7 +10,6 @@ PANE_NAME = slice(12, 36)
 PANE_FLAGS = 8
 PANE_X = 44
 PANE_Y = 48
-PANE_ROTATION_Z = 64
 PANE_SCALE_X = 68
 PANE_SCALE_Y = 72
 PANE_WIDTH = 76
@@ -59,26 +58,75 @@ def group(template, name, y):
     return pane
 
 
-def button_x(template, name):
+def button(template, name, label, side=0):
     pane = rename(template[:PANE_SECTION_SIZE], name)
-    pane += pack('<Iff', 0, 1, 1) + fixed_name('cm_L_NXBtnIconX_00', 20)
+    if side:
+        floating(pane, PANE_X, side * 7)
+        floating(pane, PANE_Y, 10)
+        floating(pane, PANE_SCALE_X, 0.8)
+        floating(pane, PANE_SCALE_Y, 0.4)
+    pane += pack('<Iff', 0, 1, 1) + fixed_name(f'cm_L_NXBtnIcon{label}_00', 20)
     pack_into('<I', pane, 4, len(pane))
     return pane
 
 
-def arrow_stroke(template, name, left, x, y, angle, width, material):
-    pane = rename(template[:PANE_SECTION_SIZE], name)
-    pane[9] = 0
-    floating(pane, PANE_X, (-614 if left else 614) + x)
-    floating(pane, PANE_Y, -22 + y)
-    floating(pane, PANE_ROTATION_Z, angle)
-    floating(pane, PANE_SCALE_X, 1)
-    floating(pane, PANE_SCALE_Y, 1)
-    floating(pane, PANE_WIDTH, width)
-    floating(pane, PANE_HEIGHT, 7)
-    top, bottom = bytes((255, 195, 0, 255)), bytes((255, 153, 0, 255))
-    pane += 2 * top + 2 * bottom + pack('<HBB', material, 0, 0)
-    pack_into('<I', pane, 4, len(pane))
+def append_navigation_materials(section):
+    count, = unpack_from('<H', section, 8)
+    offsets = unpack_from(f'<{count}I', section, 12) + (len(section),)
+    materials = [section[a:b] for a, b in zip(offsets, offsets[1:])]
+
+    def material(template, name, transform, arrow=False):
+        body = bytearray(template)
+        body[:28] = fixed_name(name, 28)
+        # CTGP's materials have two texture transforms. Its tab rotates the
+        # shared ChargerUnderBtn texture, and the arrow samples the lower half.
+        pack_into('<I', body, 28, 0x19)
+        if arrow:
+            body[47] = 6
+        body[48:68] = pack('<5f', *transform)
+        body[68:68] = pack('<5f', 0, 0, 0, 1, 1)
+        return body
+
+    for label, angle in (('L', 90), ('R', -90)):
+        base, = [item for item in materials if item[:28].split(b'\0', 1)[0] == f'P_UndrBase_{label}_00'.encode()]
+        materials.append(material(base, f'CTGP_Tab_{label}', (0, 0, angle, 1, 1)))
+    # Bind the original CTGP arrow texture at runtime. The stock L icon is
+    # simply a valid texture slot for the layout builder to initialize.
+    placeholder, = [item for item in materials
+                    if item[:28].split(b'\0', 1)[0] == b'P_BtnIcon_00' and unpack_from('<H', item, 44)[0] == 1]
+    materials.append(material(placeholder, 'CTGP_Arrow', (0, 0.5, 0, 1, 2), arrow=True))
+
+    starts = []
+    length = 12 + 4 * len(materials)
+    for item in materials:
+        starts.append(length)
+        length += len(item)
+    header = pack('<4sIHH', b'mat1', length, len(materials), 0)
+    return header + pack(f'<{len(starts)}I', *starts) + b''.join(materials), count
+
+
+def original_side_tab(template, label, side, material):
+    pane = rename(template, f'P_CTGP_Tab_{label}_00')
+    floating(pane, PANE_X, side * 615)
+    floating(pane, PANE_Y, -185)
+    floating(pane, PANE_SCALE_Y, 1.8)
+    floating(pane, PANE_WIDTH, 62)
+    floating(pane, PANE_HEIGHT, 62)
+    pack_into('<H', pane, 100, material)
+    return pane
+
+
+def original_arrow(template, label, side, material):
+    pane = rename(template, f'P_CTGP_Arrow_{label}_00')
+    floating(pane, PANE_X, side * 6)
+    floating(pane, PANE_Y, -12)
+    floating(pane, PANE_SCALE_X, 0.7)
+    floating(pane, PANE_SCALE_Y, 0.3)
+    floating(pane, PANE_WIDTH, -side * 44)
+    floating(pane, PANE_HEIGHT, 44)
+    top, bottom = bytes((255, 190, 0, 255)), bytes((255, 140, 0, 255))
+    pane[84:100] = 2 * top + 2 * bottom
+    pack_into('<H', pane, 100, material)
     return pane
 
 
@@ -92,42 +140,36 @@ def add_hints(layout):
     left = panes['P_UndrBase_L_00']
     right = panes['P_UndrBase_R_00']
     mat = next(part for part in parts if part.startswith(b'mat1'))
-    count, = unpack_from('<H', mat, 8)
-    offsets = unpack_from(f'<{count}I', mat, 12)
-    solid, = [
-        i for i, offset in enumerate(offsets)
-        if mat[offset:offset + 16].split(b'\0', 1)[0] == b'T_CourseName_00'
-    ]
-    if unpack_from('<I', mat, offsets[solid] + 28)[0]:
-        raise ValueError('The solid-color material has additional stages')
+    materials, material_start = append_navigation_materials(mat)
+    parts[parts.index(mat)] = materials
 
     start, end = pack('<4sI', b'pas1', 8), pack('<4sI', b'pae1', 8)
-    arrows = [group(change, 'N_CTGP_Arrows_00', 0), start]
-    for side, sign in (('L', -1), ('R', 1)):
-        for index, (x, y, angle, width) in enumerate((
-            (0, 0, 0, 24), (7 * sign, 4, -42 * sign, 13), (7 * sign, -4, 42 * sign, 13),
-        )):
-            arrows.append(arrow_stroke(
-                left, f'P_CTGP_{side}Arrow_{index:02}', sign < 0, x, y, angle, width, solid,
-            ))
-    arrows.append(end)
+    sides = [group(change, 'N_CTGP_Arrows_00', 332), start]
     switch = [group(change, 'N_CTGP_X_00', 332), start]
-    for side, tab in (('L', left), ('R', right)):
-        switch.extend((
-            rename(tab, f'P_CTGP_X_{side}_00'), start,
-            button_x(panes['L_LBtn_00'], f'L_CTGP_X_{side}_00'), end,
+    for index, (label, sign, tab) in enumerate((('L', -1, left), ('R', 1, right))):
+        sides.extend((
+            original_side_tab(tab, label, sign, material_start + index), start,
+            button(panes[f'L_{label}Btn_00'], f'L_CTGP_{label}_00', label, sign),
+            original_arrow(tab, label, sign, material_start + 2), end,
         ))
+        switch.extend((
+            rename(tab, f'P_CTGP_X_{label}_00'), start,
+            button(panes['L_LBtn_00'], f'L_CTGP_X_{label}_00', 'X'), end,
+        ))
+    sides.append(end)
     switch.append(end)
 
-    first = parts.index(change)
+    # Keep the tabs in the animated board, after all cup panes so the
+    # clipped neighboring cups cannot cover their edges or button glyphs.
+    first = parts.index(panes['N_Board_00'])
     if parts[first + 1] != start:
-        raise ValueError('The stock L/R group is missing its child tree')
+        raise ValueError('The stock cup board is missing its child tree')
     depth = 1
     close = first + 2
     while depth:
         depth += (parts[close] == start) - (parts[close] == end)
         close += 1
-    parts[close - 1:close] = [*arrows, end, *switch]
+    parts[close - 1:close - 1] = [*sides, *switch]
     header = bytearray(layout[:unpack_from('<H', layout, 6)[0]])
     pack_into('<IH', header, 12, len(header) + sum(map(len, parts)), len(parts))
     return bytes(header) + b''.join(parts)

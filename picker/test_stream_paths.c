@@ -14,6 +14,15 @@ u32 call_slot(void *handle, const char *path, int mode, void *slot) {
     return 0;
 }
 
+static size_t pane_position(const unsigned char *layout, size_t size, const char *name) {
+    size_t length = strlen(name) + 1;
+    for (size_t i = 0; i + length <= size; i++) {
+        if (memcmp(layout + i, name, length) == 0)
+            return i;
+    }
+    return size;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3) {
         unsigned char stock[0x4000], expected[0x4000];
@@ -26,6 +35,9 @@ int main(int argc, char **argv) {
         fclose(output);
         const unsigned char *patched = navigation_layout(stock);
         assert(patched != stock && memcmp(patched, expected, expected_size) == 0);
+        size_t last_preview = pane_position(patched, expected_size, "L_CupIcon_17");
+        size_t tabs = pane_position(patched, expected_size, "N_CTGP_Arrows_00");
+        assert(last_preview < tabs && tabs < expected_size);
         stock[stock_size - 1] ^= 1;
         assert(navigation_layout(stock) == stock);
     }
