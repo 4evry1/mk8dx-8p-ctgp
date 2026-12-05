@@ -1,0 +1,195 @@
+from pathlib import Path
+from io import BytesIO
+from hashlib import sha256
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from ctgp_install.archives import Pfs, ZipRomFs
+from ctgp_install.__main__ import verify_nsp
+from ctgp_install.assets import resource_paths
+from ctgp_install.layout import BUILD_ID
+from ctgp_install.publication import identity_at, linux_renamer
+from ctgp_install.sd import PACKAGE_MANIFEST, PAYLOAD_ROOTS, install, seal, verify
+
+
+linux_install_test = unittest.skipUnless(sys.platform == 'linux', 'automatic SD installation uses Linux renameat2')
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def test_pfs_rejects_out_of_bounds_entry(self):
+        path = self.root / 'bad.nsp'
+        path.write_bytes(struct.pack('<4sIIIQQII', b'PFS0', 1, 2, 0, 0, 9, 0, 0) + b'a\0')
+        with path.open('rb') as source, self.assertRaisesRegex(ValueError, 'outside'):
+            Pfs(source)
+
+    def test_nsp_rejects_changed_program_with_same_metadata_and_size(self):
+        path = self.root / 'program.nsp'
+        metadata, program = b'metadata', b'program'
+        meta_hash, program_hash = (sha256(item).hexdigest() for item in (metadata, program))
+        meta_name = (meta_hash[:32] + '.cnmt.nca\0').encode()
+        program_name = (program_hash[:32] + '.nca\0').encode()
+        names = meta_name + program_name
+        header = struct.pack('<4sIIIQQIIQQII', b'PFS0', 2, len(names), 0,
+                             0, len(metadata), 0, 0, len(metadata), len(program), len(meta_name), 0)
+        spec = (meta_hash, len(metadata), program_hash, len(program))
+        path.write_bytes(header + names + metadata + program)
+        verify_nsp(path, spec, 'fixture')
+        path.write_bytes(header + names + metadata + b'altered')
+        with self.assertRaisesRegex(ValueError, 'program checksum'):
+            verify_nsp(path, spec, 'fixture')
+
+    def test_archive_rejects_path_traversal(self):
+        path = self.root / 'ctgp.zip'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('romfs/Course/CT_00/course_model.szs', b'asset')
+            archive.writestr('romfs/Course/CT_00/../escape', b'asset')
+        with zipfile.ZipFile(path) as archive, self.assertRaisesRegex(ValueError, 'Unsafe'):
+            ZipRomFs(archive)
+
+    def test_zip_reads_only_its_romfs_tree(self):
+        path = self.root / 'ctgp.zip'
+        marker = 'Course/CT_00/course_model.szs'
+        wrapped = 'CTGP/atmosphere/contents/0100152000022000/romfs/'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('CTGP/README.txt', 'instructions')
+            archive.writestr(wrapped + marker, b'asset')
+        with zipfile.ZipFile(path) as archive:
+            romfs = ZipRomFs(archive)
+            self.assertEqual(list(romfs.files), [marker])
+            output = BytesIO()
+            romfs.copy(marker, output)
+            self.assertEqual(output.getvalue(), b'asset')
+
+    def test_race_audio_and_lighting_selection(self):
+        final_lap = 'Audio/Resource/Stream/pBGM_CT_00_F.bfstm'
+        city_lighting = 'Course/CT_20/course.bgenv'
+        assets = [final_lap, city_lighting, 'Audio/Resource/Stream/BGM_TITLE.bfstm']
+        self.assertEqual(list(resource_paths(assets)), [(final_lap, final_lap)])
+
+    def fixture_bundle(self):
+        bundle, sd = self.root / 'bundle', self.root / 'sd'
+        firmware = sd / 'atmosphere/package3'
+        firmware.parent.mkdir(parents=True)
+        firmware.write_bytes(b'firmware')
+        for root in PAYLOAD_ROOTS:
+            path = bundle / root / 'fixture'
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'payload')
+        seal(bundle)
+        return bundle, sd
+
+    @linux_install_test
+    def test_bundle_integrity_install_and_resume(self):
+        bundle, sd = self.fixture_bundle()
+        self.assertTrue((bundle / PACKAGE_MANIFEST).is_file())
+        install(bundle, sd)
+        install(bundle, sd)
+        verify(bundle, sd)
+        path = sd / PAYLOAD_ROOTS[0] / 'fixture'
+        path.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            verify(bundle, sd)
+        with self.assertRaises(ValueError):
+            install(bundle, sd)
+        self.assertEqual(path.read_bytes(), b'changed')
+
+    @linux_install_test
+    def test_install_rejects_conflict_before_creating_payload(self):
+        bundle, sd = self.fixture_bundle()
+        conflict = sd / PAYLOAD_ROOTS[1] / 'previous'
+        conflict.parent.mkdir(parents=True)
+        conflict.write_bytes(b'old mod')
+        with self.assertRaisesRegex(ValueError, 'Existing'):
+            install(bundle, sd)
+        self.assertFalse((sd / PAYLOAD_ROOTS[0]).exists())
+        self.assertEqual(conflict.read_bytes(), b'old mod')
+
+    @linux_install_test
+    def test_install_and_verify_reject_an_equivalent_foreign_patch(self):
+        bundle, sd = self.fixture_bundle()
+        foreign = sd / 'atmosphere/exefs_patches/another-mod' / (BUILD_ID.lower() + '0' * 32 + '.ips')
+        foreign.parent.mkdir(parents=True)
+        foreign.write_bytes(b'foreign patch')
+        with self.assertRaisesRegex(ValueError, 'Existing 4.0.1 patch'):
+            install(bundle, sd)
+        foreign.unlink()
+        install(bundle, sd)
+        foreign.write_bytes(b'foreign patch')
+        with self.assertRaisesRegex(ValueError, 'Existing 4.0.1 patch'):
+            verify(bundle, sd)
+
+    @linux_install_test
+    def test_extra_installed_file_invalidates_the_verification(self):
+        bundle, sd = self.fixture_bundle()
+        install(bundle, sd)
+        title = sd / PAYLOAD_ROOTS[0]
+        (title / 'romfs_metadata.bin').write_bytes(b'normal Atmosphere cache')
+        verify(bundle, sd)
+        (title / 'stray-module').write_bytes(b'extra')
+        with self.assertRaisesRegex(ValueError, 'Installed files differ'):
+            verify(bundle, sd)
+
+    @linux_install_test
+    def test_interrupted_copy_rolls_back_only_the_claimed_files(self):
+        bundle, sd = self.fixture_bundle()
+        unrelated = sd / 'atmosphere/contents/another-title/readme'
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_bytes(b'keep')
+        def disconnected(source, dest, length):
+            dest.write(source.read(3))
+            self.assertFalse(any((sd / root).exists() for root in PAYLOAD_ROOTS))
+            raise OSError('disconnected')
+
+        with patch('ctgp_install.publication.shutil.copyfileobj', side_effect=disconnected):
+            with self.assertRaisesRegex(OSError, 'disconnected'):
+                install(bundle, sd)
+        self.assertFalse(any((sd / root).exists() for root in PAYLOAD_ROOTS))
+        self.assertEqual(unrelated.read_bytes(), b'keep')
+        install(bundle, sd)
+        verify(bundle, sd)
+
+    @linux_install_test
+    def test_interrupted_activation_moves_the_complete_title_back(self):
+        bundle, sd = self.fixture_bundle()
+        rename = linux_renamer()
+
+        def failed_patch(source, target, name):
+            if name == PAYLOAD_ROOTS[2].name:
+                self.assertEqual((sd / PAYLOAD_ROOTS[0] / 'fixture').read_bytes(), b'payload')
+                raise OSError('failed to activate patch')
+            rename(source, target, name)
+
+        with patch('ctgp_install.publication.linux_renamer', return_value=failed_patch):
+            with self.assertRaisesRegex(OSError, 'failed to activate patch'):
+                install(bundle, sd)
+        self.assertFalse(any((sd / root).exists() for root in PAYLOAD_ROOTS))
+        self.assertFalse((sd / '.mk8dx-8p-ctgp-installing').exists())
+
+    @linux_install_test
+    def test_post_rename_failure_is_rolled_back(self):
+        bundle, sd = self.fixture_bundle()
+        saw_rename = False
+
+        def fail_first_readback(parent, name):
+            nonlocal saw_rename
+            if not saw_rename:
+                self.assertEqual((sd / PAYLOAD_ROOTS[0] / 'fixture').read_bytes(), b'payload')
+                saw_rename = True
+                raise OSError('post-rename stat failed')
+            return identity_at(parent, name)
+
+        with patch('ctgp_install.publication.identity_at', side_effect=fail_first_readback):
+            with self.assertRaisesRegex(OSError, 'post-rename stat failed'):
+                install(bundle, sd)
+        self.assertTrue(saw_rename)
+        self.assertFalse(any((sd / root).exists() for root in PAYLOAD_ROOTS))
+        self.assertFalse((sd / '.mk8dx-8p-ctgp-installing').exists())
