@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
-from . import sd
+from . import prebuilt, sd
 from .archives import Pfs, ctgp_archive, extract_assets, hash_region, read_at
 from .layout import PAYLOAD_ROOTS, TITLE
-from .patches import build_patches
+from .patches import PICKER, build_patches
 
 
 UPSTREAM_ZIP = (
@@ -82,8 +82,19 @@ def build(args):
             exefs = title / 'exefs'
             exefs.mkdir(parents=True)
             install_eight_player(exefs, args.eight_player_zip)
-            build_patches(work / 'compile', exefs, bundle / PAYLOAD_ROOTS[1],
-                          bundle / PAYLOAD_ROOTS[2], args.zig)
+            archive = args.patch_zip
+            if archive is None and args.zig is None and prebuilt.BUNDLED_ARCHIVE.is_file():
+                archive = prebuilt.BUNDLED_ARCHIVE
+            picker, graphics = (bundle / relative for relative in PAYLOAD_ROOTS[1:])
+            if archive is not None:
+                print('Checking and installing the prebuilt patches', flush=True)
+                prebuilt.install(archive, exefs, picker, graphics)
+            else:
+                if not (PICKER / 'slots.inc').is_file():
+                    if args.zig is not None:
+                        raise ValueError('Compile from a source checkout, or run the installer without --zig to use its patches.')
+                    raise ValueError(f'{prebuilt.ARCHIVE_NAME} is missing. Re-extract the full installer release ZIP.')
+                build_patches(work / 'compile', exefs, picker, graphics, args.zig)
             print('Reading CTGP Deluxe 1.1.1 and building the 64-course overlay', flush=True)
             with ctgp_archive(args.ctgp) as archive:
                 extract_assets(archive, title / 'romfs')
@@ -106,7 +117,9 @@ def main(argv=None):
     pack.add_argument('--ctgp', required=True, type=Path, help='CTGP Deluxe 1.1.1 ZIP or MSP')
     pack.add_argument('--output', required=True, type=Path, help='new directory for the bundle')
     pack.add_argument('--eight-player-zip', type=Path, help='use a local upstream release ZIP instead of downloading it')
-    pack.add_argument('--zig', type=Path, help='use this Zig executable instead of the ziglang Python package')
+    patches = pack.add_mutually_exclusive_group()
+    patches.add_argument('--patch-zip', type=Path, help='use the prebuilt GitHub release patches')
+    patches.add_argument('--zig', type=Path, help='compile from source with this Zig executable')
     copy = commands.add_parser('install', help='install a verified bundle on a mounted Atmosphère SD')
     copy.add_argument('--bundle', required=True, type=Path)
     copy.add_argument('--sd-root', required=True, type=Path)
