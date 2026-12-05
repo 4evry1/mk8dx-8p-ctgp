@@ -12,6 +12,7 @@ from ctgp_install.archives import Pfs, ZipRomFs
 from ctgp_install.__main__ import verify_nsp
 from ctgp_install.assets import resource_paths
 from ctgp_install.layout import BUILD_ID
+from ctgp_install import prebuilt
 from ctgp_install.publication import identity_at, linux_renamer
 from ctgp_install.sd import PACKAGE_MANIFEST, PAYLOAD_ROOTS, install, seal, verify
 
@@ -74,6 +75,23 @@ class InstallerTests(unittest.TestCase):
         city_lighting = 'Course/CT_20/course.bgenv'
         assets = [final_lap, city_lighting, 'Audio/Resource/Stream/BGM_TITLE.bfstm']
         self.assertEqual(list(resource_paths(assets)), [(final_lap, final_lap)])
+
+    def test_prebuilt_patches_are_copied_without_compiling(self):
+        patch_zip = self.root / prebuilt.ARCHIVE_NAME
+        data = (b'picker module', b'picker ips', b'graphics ips')
+        with zipfile.ZipFile(patch_zip, 'w') as archive:
+            for name, payload in zip(prebuilt.PATCH_NAMES, data, strict=True):
+                archive.writestr(name, payload)
+        exefs, picker, graphics = (self.root / name for name in ('exefs', 'picker', 'graphics'))
+        exefs.mkdir()
+        digest = sha256(patch_zip.read_bytes()).hexdigest()
+        with patch.object(prebuilt, 'ARCHIVE_SHA256', digest):
+            prebuilt.install(patch_zip, exefs, picker, graphics)
+        self.assertEqual((exefs / 'subsdk1').read_bytes(), data[0])
+        self.assertEqual((picker / (BUILD_ID + '.ips')).read_bytes(), data[1])
+        self.assertEqual((graphics / (BUILD_ID + '.ips')).read_bytes(), data[2])
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            prebuilt.install(patch_zip, exefs, picker, graphics)
 
     def fixture_bundle(self):
         bundle, sd = self.root / 'bundle', self.root / 'sd'
