@@ -1,0 +1,458 @@
+// Expanded cup picker for Mario Kart 8 Deluxe 4.0.1, injected as subsdk1.
+//
+// The stock course page shows 12 cups (2 rows x 6 columns). This module turns
+// that grid into a window onto 14 columns: the 12 retail cups followed by the
+// 16 CTGP cups (two per column, top row first). L/R slide the window by one
+// column and wrap. A custom cup is carried through the stock code as cup id
+// 0x100 + n; stock tables clamp unknown ids to entry 0 (Mushroom Cup), so each
+// custom course is hosted by the Mushroom Cup course in the same position and
+// its files are redirected to Course/CT_xx when the race loads.
+//
+// Module layout is fixed (rtld, main, subsdk0, subsdk1, sdk are mapped back to
+// back), so main is always MAIN_DELTA bytes below this module.
+
+typedef unsigned long u64;
+typedef unsigned int u32;
+typedef unsigned short u16;
+typedef unsigned char u8;
+
+#define MAIN_DELTA 0x1A4E000UL   /* main size 0x1368000 + subsdk0 size 0x6E6000 */
+
+extern char __module_start[];
+
+static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
+#define MAIN_FN(ret, off, ...) ((ret (*)(__VA_ARGS__))(main_base() + (off)))
+
+#include "names.inc"   /* CUP_NAMES[16], COURSE_NAMES[64]: UTF-16, generated */
+
+// ---- addresses in main (4.0.1, build 158C0C73...) ----
+#define FN_SETCUP        0x43BB68  /* Control_CupButton::setCup(ECup const&, DLCState const&) */
+#define FN_SETCOURSE     0x43C2E8  /* Control_CourseButton::setCourse(CourseInfo const&) */
+#define FN_UPDATECUPUI   0x494B44  /* Page_CourseBase::updateCupUI(bool) */
+#define FN_GETMESSAGE    0x8ADB88  /* message text by id */
+#define FN_SETPANETEXT   0x8ADC54  /* (pane, text) */
+#define GOT_OPENFILE     0x12F8DE0 /* main's GOT slot for nn::fs::OpenFile */
+
+#define X_BUTTON 0x200u          /* trigger mask bit for X (measured with the debugger) */
+#define CUSTOM_BASE 0x100
+#define COLUMNS 14
+#define CUSTOM_CUPS 16
+
+// Screen position of stock button i (cup shown there on the retail page).
+// Buttons 0..5 are the top row, 6..11 the bottom row.
+static const u8 RETAIL_CUP[2][6] = { {0, 1, 2, 3, 8, 10}, {4, 5, 6, 7, 9, 11} };
+
+struct CourseInfo { int course_id; int prefix_msg; int name_msg; u8 is_dlc; u8 pad[3]; };
+
+// ---- state ----
+int g_column;            // leftmost visible column, 0..13
+int g_series_cup = -1;   // CTGP cup (0..15) of the running series, or -1
+void *g_preview_tex[64]; // CTGP course preview pictures, loaded at boot
+int g_title_cup;         // cup changeCup_ is currently filling in
+int g_course_slot;      // which of the 4 course buttons changeCup_ is filling
+static int card_course = -1;
+
+// Race setup publishes the selected cup to asynchronous file opens.
+static void set_series_cup(int cup) {
+    __atomic_store_n(&g_series_cup, cup, __ATOMIC_RELAXED);
+}
+
+static int series_cup(void) {
+    return __atomic_load_n(&g_series_cup, __ATOMIC_RELAXED);
+}
+
+// CTGP cups are offered on the VS and Grand Prix course pages, recognised by
+// their onHandler_ functions in the page vtable (page ids moved between game
+// versions, so they are not used). Other pages built on Page_CourseBase keep
+// the retail grid.
+#define FN_VS_ONHANDLER 0x4980A0
+#define FN_GP_ONHANDLER 0x497898
+
+static int ctgp_allowed(void *page) {
+    static void *known_page;
+    static int known_result;
+    if (page == known_page)
+        return known_result;
+    u64 *vtable = *(u64 **)page, base = main_base();
+    int found = 0;
+    for (int i = 0; i < 160 && !found; i++)
+        found = vtable[i] == base + FN_VS_ONHANDLER || vtable[i] == base + FN_GP_ONHANDLER;
+    known_page = page;
+    known_result = found;
+    return found;
+}
+
+static int virtual_cup(int button, void *page) {
+    int column = ctgp_allowed(page) ? g_column : 0;
+    int row = button / 6, col = (button % 6 + column) % COLUMNS;
+    if (col < 6)
+        return RETAIL_CUP[row][col];
+    return CUSTOM_BASE + (col - 6) * 2 + row;
+}
+
+// ---- CTGP cup icons ----
+// Each cup button shows its icon on four picture panes driven by a texture
+// pattern animation that only knows the retail cups. CTGP icons are loaded as
+// loose textures at boot (see load_tail) and put on those panes directly.
+#define FN_FINDPANE     0x8AD8E8  /* (layout accessor, SafeString const& name) -> pane */
+#define FN_SETPANETEX   0x8ADA44  /* (pane, TextureInfo*, bool) */
+#define GOT_SAFESTRING  0x12F9E28 /* GOT slot holding sead::SafeString's vtable symbol */
+
+struct SafeString { void *vtable; const char *text; };
+
+static struct SafeString safe(const char *text) {
+    struct SafeString s = { (char *)*(void **)(main_base() + GOT_SAFESTRING) + 0x10, text };
+    return s;
+}
+
+void *g_cup_tex[CUSTOM_CUPS];
+static const char *const ICON_PANES[4] = { "P_CupIcon_00", "P_CupIconNml_Decide", "P_CupIconNml_LoopOn", "P_CupIconNml_LoopOff" };
+
+static void show_cup_icon(void *button, int custom) {
+    void *tex = g_cup_tex[custom];
+    if (!tex)
+        return;
+    for (int i = 0; i < 4; i++) {
+        struct SafeString name = safe(ICON_PANES[i]);
+        void *pane = MAIN_FN(void *, FN_FINDPANE, void *, struct SafeString *)((char *)button + 0x30, &name);
+        if (pane)
+            MAIN_FN(void, FN_SETPANETEX, void *, void *, int)(pane, tex, 1);
+    }
+}
+
+// ---- cup grid ----
+void grid_setcup(void *button, int *cup, int *state, void *page, long index) {
+    if (!ctgp_allowed(page)) {
+        MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, cup, state);
+        return;
+    }
+    int shown = virtual_cup((int)index, page);
+    if (shown < CUSTOM_BASE) {
+        *cup = shown;
+        MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, cup, state);
+        return;
+    }
+    // Let stock code set the button up with a retail cup, then put the CTGP
+    // icon on it; the id the page reads back is the custom one.
+    int icon = RETAIL_CUP[index / 6][(shown - CUSTOM_BASE) / 2 % 6];
+    int unlocked = 5;
+    MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, &icon, &unlocked);
+    *(int *)((char *)button + 0x3D0) = shown;
+    *((u8 *)button + 0x3CB) = 1;
+    show_cup_icon(button, shown - CUSTOM_BASE);
+}
+
+const void *title_text(u32 message_id, int *cup) {
+    g_course_slot = 0;
+    g_title_cup = *cup;
+    set_series_cup(-1);  // back on a course page: no series is running
+    if (*cup >= CUSTOM_BASE && *cup < CUSTOM_BASE + CUSTOM_CUPS)
+        return CUP_NAMES[*cup - CUSTOM_BASE];
+    return MAIN_FN(const void *, FN_GETMESSAGE, u32)(message_id);
+}
+
+const void *card_origin_text(u32 message_id) {
+    if (card_course >= 0)
+        return CARD_ORIGINS[card_course];
+    return MAIN_FN(const void *, FN_GETMESSAGE, u32)(message_id);
+}
+
+void course_set(void *button, struct CourseInfo *info, int *cup) {
+    void (*set_course)(void *, struct CourseInfo *) = MAIN_FN(void, FN_SETCOURSE, void *, struct CourseInfo *);
+    if (*cup >= CUSTOM_BASE && *cup < CUSTOM_BASE + CUSTOM_CUPS) {
+        int course = (*cup - CUSTOM_BASE) * 4 + (g_course_slot & 3);
+        struct CourseInfo card_info = *info;
+        // A positive message ID activates the game's ClassicOnOff animation.
+        // card_origin_text supplies the CTGP label for this call.
+        card_info.prefix_msg = *CARD_ORIGINS[course] ? 1 : 0;
+        card_course = course;
+        set_course(button, &card_info);
+        card_course = -1;
+        void *name_pane = *(void **)((char *)button + 0x3D8);
+        if (name_pane)
+            MAIN_FN(void, FN_SETPANETEXT, void *, const void *)(name_pane, CARD_TITLES[course]);
+    } else {
+        set_course(button, info);
+    }
+    g_course_slot++;
+}
+
+// Preview picture. UICourseTex builds "UI/cmn/menu/ym_CoursePict_<name>^u.bntx"
+// from a per-course name table (index = course id + 1) and loads/caches by
+// path. For a CTGP course, load_tail lends an unused course id (Reserved01)
+// the CT name at boot and keeps the resulting textures in g_preview_tex.
+#define FN_GETTEX 0x418ED0   /* UICourseTex::getTex(ECourseID const&, bool) */
+#define SPARE_COURSE_ID 2
+
+void *tex_hook(void *course_tex, int *course_id, int load, void *button) {
+    void *(*get_tex)(void *, int *, int) = MAIN_FN(void *, FN_GETTEX, void *, int *, int);
+    int cup = g_title_cup;
+    if (cup < CUSTOM_BASE || cup >= CUSTOM_BASE + CUSTOM_CUPS)
+        return get_tex(course_tex, course_id, load);
+    void *tex = g_preview_tex[(cup - CUSTOM_BASE) * 4 + (g_course_slot & 3)];
+    return tex ? tex : get_tex(course_tex, course_id, load);
+}
+
+// Boot-time: UICourseTex::load() ends with getTex(-1, true). Load the 64 CTGP
+// pictures right after it, while the UI resource heap still accepts loads
+// (a load from the course page fails). The heap's texture capacity is raised
+// from 150 to 256 by a patch in main; retail alone uses 105.
+void *load_tail(void *course_tex, int *course_id, int load) {
+    void *(*get_tex)(void *, int *, int) = MAIN_FN(void *, FN_GETTEX, void *, int *, int);
+    void *result = get_tex(course_tex, course_id, load);
+    u32 count = *(u32 *)((char *)course_tex + 0x78);
+    const char **names = *(const char ***)((char *)course_tex + 0x80);
+    if (names && count > SPARE_COURSE_ID + 1) {
+        const char *saved = names[SPARE_COURSE_ID + 1];
+        int spare = SPARE_COURSE_ID;
+        for (int i = 0; i < CUSTOM_CUPS; i++) {
+            names[SPARE_COURSE_ID + 1] = CUP_PICT_NAMES[i];
+            g_cup_tex[i] = get_tex(course_tex, &spare, 1);
+        }
+        for (int ct = 0; ct < 64; ct++) {
+            names[SPARE_COURSE_ID + 1] = PICT_NAMES[ct];
+            g_preview_tex[ct] = get_tex(course_tex, &spare, 1);
+        }
+        names[SPARE_COURSE_ID + 1] = saved;
+    }
+    return result;
+}
+
+// ---- launching ----
+// Every race start goes through ui::SetNextCourse(CourseInfo const&). The
+// caller's return address says which flow it is:
+//   VS course pick, Grand Prix start and Time Trials start read the cup chosen on the course page
+//   (CommonInfo+0x2084); "next race of the series" keeps the current series;
+//   every other caller (random / in-order VS, battle, ...) is a retail series.
+// The game announces the next race while the current one is still loading, so
+// only the series is tracked here; which CTGP course a file or a name belongs
+// to is decided from the host course it refers to.
+// A CTGP cup arrives as cup id 0x100+n; stock tables clamp it to entry 0, so
+// its four races are the Mushroom Cup courses in order, used here as hosts.
+#define FN_GETUIHEAP    0x8BF0B0  /* gear::GetUIHeap(EUIHeapID const&) */
+#define RET_VS_PICK     0x49849C  /* in Page_CourseVS::onHandler_ */
+#define RET_GP_START    0x4FB658  /* in the Grand Prix series builder */
+#define RET_TT_START     0x4A3AB8  /* Time Trials ghost page starting the race */
+#define RET_NEXT_RACE   0x41FE58  /* next entry of the series list */
+
+static char *common_info(void) {
+    int heap_id = 3;
+    void *heap = MAIN_FN(void *, FN_GETUIHEAP, int *)(&heap_id);
+    return heap ? *(char **)((char *)heap + 0x30) : 0;
+}
+
+void setnext_entry(struct CourseInfo *info, u64 return_address) {
+    u64 caller = return_address - main_base();
+    char *common = common_info();
+    if (common && (caller == RET_VS_PICK || caller == RET_GP_START || caller == RET_TT_START)) {
+        int cup = *(int *)(common + 0x2084);
+        set_series_cup((cup >= CUSTOM_BASE && cup < CUSTOM_BASE + CUSTOM_CUPS) ? cup - CUSTOM_BASE : -1);
+    } else if (caller != RET_NEXT_RACE) {
+        set_series_cup(-1);
+    }
+}
+
+// The trophy icon on the Grand Prix page reads save data indexed by cup.
+#define FN_TROPHY_SETCUP     0x479D98
+#define FN_TROPHY_SETINVALID 0x479D2C
+void trophy_set(void *icon, int *engine, int *cup_copy, int *cup) {
+    if (*cup >= CUSTOM_BASE)
+        MAIN_FN(void, FN_TROPHY_SETINVALID, void *)(icon);
+    else
+        MAIN_FN(void, FN_TROPHY_SETCUP, void *, int *, int *)(icon, engine, cup_copy);
+}
+
+// ---- names during a CTGP series ----
+// Entry hook on the message lookup. While a CTGP series runs, the host cup's
+// and host courses' names are replaced by the CTGP ones wherever the game asks
+// for them (intro banner, results, pause menu). Returns 0 to use the real text.
+#define CUP_MESSAGE_TABLE 0xF26C44   /* cup id -> cup name message id */
+
+const void *message_override(u32 message_id) {
+    int cup = series_cup();
+    if (cup < 0)
+        return 0;
+    if (message_id == *(u32 *)(main_base() + CUP_MESSAGE_TABLE))   // Mushroom Cup
+        return CUP_NAMES[cup];
+    char *common = common_info();
+    if (!common)
+        return 0;
+    const struct CourseInfo *hosts = (const struct CourseInfo *)common;
+    for (int i = 0; i < 4; i++)
+        if ((u32)hosts[i].name_msg == message_id)
+            return COURSE_NAMES[cup * 4 + i];
+    return 0;
+}
+
+// ---- input ----
+// Trigger bits 11/12 are the two shoulder buttons the stock page uses to flip
+// to the Booster page. On the retail page they now slide the grid instead.
+u32 on_input(void *page, void *controller) {
+    u32 trigger = *(u32 *)((char *)controller + 0x10);
+    if (!ctgp_allowed(page))
+        return trigger;
+    // The icon animation re-applies its own texture after setCup; put the CTGP
+    // icons back every frame the page runs.
+    for (int i = 0; i < 12; i++) {
+        void *button = *(void **)((char *)page + 0x4C0 + 8 * i);
+        int cup = button ? *(int *)((char *)button + 0x3D0) : 0;
+        if (cup >= CUSTOM_BASE && cup < CUSTOM_BASE + CUSTOM_CUPS)
+            show_cup_icon(button, cup - CUSTOM_BASE);
+    }
+    int state = *(int *)((char *)page + 0x124);
+    // X flips between the retail/CTGP grid and the Booster page, which is what
+    // the stock shoulder buttons did (state 0 = grid, state 1 = Booster page).
+    if ((state == 0 || state == 1) && (trigger & X_BUTTON))
+        return (trigger & ~(0x1800u | X_BUTTON)) | 0x1000;
+    if (state != 0 || !(trigger & 0x1800))
+        return trigger;
+    g_column = (g_column + ((trigger & 0x1000) ? 1 : COLUMNS - 1)) % COLUMNS;
+    MAIN_FN(void, FN_UPDATECUPUI, void *, int)(page, 1);
+    return trigger & ~0x1800u;
+}
+
+// ---- file redirection ----
+static const char *const HOST_DIR[4] = { "Gu_FirstCircuit", "Gu_WaterPark", "Gu_Cake", "Gu_DossunIseki" };
+static const char *const HOST_BGM[4] = { "WU_FIRST_CIRCUIT", "WU_WATER_PARK", "WU_CAKE", "WU_DOSSUN" };
+static const char HEX[] = "0123456789ABCDEF";
+
+extern u32 call_slot(void *handle, const char *path, int mode, void *slot);
+
+static const char *after_prefix(const char *path, const char *prefix) {
+    while (*prefix)
+        if (*path++ != *prefix++)
+            return 0;
+    return path;
+}
+
+static int starts_with(const char *text, const char *prefix) {
+    return after_prefix(text, prefix) != 0;
+}
+
+static int equals(const char *left, const char *right) {
+    const char *end = after_prefix(left, right);
+    return end && *end == 0;
+}
+
+static char *append(char *out, const char *text) {
+    while (*text)
+        *out++ = *text++;
+    return out;
+}
+
+static int stream_path(const char *path, char *out, int size, int cup) {
+    const char *name = path;
+    while (*name && !starts_with(name, "Audio/Resource/Stream/pBGM_"))
+        name++;
+    const char *stem = after_prefix(name, "Audio/Resource/Stream/pBGM_");
+    if (!stem || stem - path > size - 32)
+        return 0;
+    for (int slot = 0; slot < 4; slot++) {
+        const char *suffix = after_prefix(stem, HOST_BGM[slot]);
+        if (!suffix || (!equals(suffix, "_N.bfstm") && !equals(suffix, "_F.bfstm")))
+            continue;
+        int course = cup * 4 + slot;
+        while (path < stem)
+            *out++ = *path++;
+        out = append(out, MUSIC_STEMS[course]);
+        *append(out, suffix) = 0;
+        return 1;
+    }
+    return 0;
+}
+
+#ifdef CTGP_TRACE_AUDIO
+static int is_stream(const char *path) {
+    for (const char *p = path; *p; p++)
+        if (equals(p, ".bfstm"))
+            return 1;
+    return 0;
+}
+
+static void trace_stream(const char *path) {
+    char message[320];
+    char *end = append(message, "CTGP audio open ");
+    const char *input = path;
+    while (*input && end < message + sizeof message - 1)
+        *end++ = *input++;
+    *end++ = '\n';
+    register const char *data asm("x0") = message;
+    register u64 size asm("x1") = (u64)(end - message);
+    asm volatile("svc #0x27" : "+r"(data) : "r"(size) : "memory");
+}
+#endif
+
+// While a CTGP series runs, a path naming a host course (Mushroom Cup course j)
+// belongs to CTGP course cup*4+j: replace every occurrence of the host name
+// with CT_xx. Returns 0 when the path names no host.
+static int redirect(const char *path, char *out, int size, int cup) {
+    const char *host = 0;
+    int ct = -1;
+    for (const char *p = path; *p && !host; p++)
+        for (int j = 0; j < 4; j++)
+            if (starts_with(p, HOST_DIR[j])) {
+                host = HOST_DIR[j];
+                ct = cup * 4 + j;
+                break;
+            }
+    int n = 0;
+    if (!host) {
+        // Race UI loads the cup badge as UI/cmn/race/ym_CupIconMushroom_*.bntx.
+        static const char RETAIL[] = "ym_CupIconMushroom_";
+        const char *hit = 0;
+        for (const char *p = path; *p && !hit; p++)
+            if (starts_with(p, RETAIL))
+                hit = p;
+        if (!hit)
+            return 0;
+        for (const char *p = path; p < hit && n < size - 64; p++)
+            out[n++] = *p;
+        for (const char *p = "ym_CupIcon"; *p; p++)
+            out[n++] = *p;
+        for (const char *p = CUP_ICON_NAMES[cup]; *p; p++)
+            out[n++] = *p;
+        for (const char *p = hit + sizeof RETAIL - 2; *p && n < size - 1; p++)
+            out[n++] = *p;
+        out[n] = 0;
+        return 1;
+    }
+    while (*path && n < size - 8) {
+        if (starts_with(path, host)) {
+            out[n++] = 'C'; out[n++] = 'T'; out[n++] = '_';
+            out[n++] = HEX[(ct >> 4) & 15]; out[n++] = HEX[ct & 15];
+            const char *h = host;
+            while (*h++) path++;
+        } else {
+            out[n++] = *path++;
+        }
+    }
+    if (*path)
+        return 0;
+    out[n] = 0;
+    return 1;
+}
+
+u32 open_hook(void *handle, const char *path, int mode) {
+    void *slot = (void *)(main_base() + GOT_OPENFILE);
+    int cup = series_cup();
+    if (cup >= 0) {
+        char buffer[512];
+        int is_ctgp_stream = stream_path(path, buffer, sizeof buffer, cup);
+        if (is_ctgp_stream || redirect(path, buffer, sizeof buffer, cup)) {
+            u32 result = call_slot(handle, buffer, mode, slot);
+            if (result == 0) {
+#ifdef CTGP_TRACE_AUDIO
+                if (is_ctgp_stream)
+                    trace_stream(buffer);
+#endif
+                return 0;
+            }
+        }
+    }
+    u32 result = call_slot(handle, path, mode, slot);
+#ifdef CTGP_TRACE_AUDIO
+    if (result == 0 && is_stream(path))
+        trace_stream(path);
+#endif
+    return result;
+}

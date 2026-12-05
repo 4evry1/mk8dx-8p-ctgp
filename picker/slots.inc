@@ -1,0 +1,13 @@
+// One SLOT per hook entry point, in fixed order (slot index = line order).
+SLOT(shim_isdlc)
+SLOT(shim_setcup_grid)
+SLOT(shim_title)
+SLOT(shim_setcourse)
+SLOT(shim_trophy)
+SLOT(shim_setnext_entry)
+SLOT(shim_input)
+SLOT(shim_open)
+SLOT(shim_gettex)
+SLOT(shim_load_tail)
+SLOT(shim_getmsg)
+SLOT(shim_origin)
