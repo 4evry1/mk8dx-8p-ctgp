@@ -37,6 +37,8 @@ static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
 #define CUSTOM_BASE 0x100
 #define COLUMNS 14
 #define CUSTOM_CUPS 16
+#define SIDE_PANE_COUNT 7
+#define PREVIEW_CUP_COUNT 4
 
 // Screen position of stock button i (cup shown there on the retail page).
 // Buttons 0..5 are the top row, 6..11 the bottom row.
@@ -61,30 +63,20 @@ static int series_cup(void) {
     return __atomic_load_n(&g_series_cup, __ATOMIC_RELAXED);
 }
 
-// CTGP cups are offered on the VS and Grand Prix course pages, recognised by
-// their onHandler_ functions in the page vtable (page ids moved between game
-// versions, so they are not used). Other pages built on Page_CourseBase keep
-// the retail grid.
-#define FN_VS_ONHANDLER 0x4980A0
-#define FN_GP_ONHANDLER 0x497898
+// 4.0.1 vtable address points stored by the Grand Prix and VS constructors.
+// Other Page_CourseBase subclasses keep the stock grid and controls.
+#define GP_PAGE_VTABLE 0x12711F8
+#define VS_PAGE_VTABLE 0x12714F0
 
-static int ctgp_allowed(void *page) {
-    static void *known_page;
-    static int known_result;
-    if (page == known_page)
-        return known_result;
-    u64 *vtable = *(u64 **)page, base = main_base();
-    int found = 0;
-    for (int i = 0; i < 160 && !found; i++)
-        found = vtable[i] == base + FN_VS_ONHANDLER || vtable[i] == base + FN_GP_ONHANDLER;
-    known_page = page;
-    known_result = found;
-    return found;
+static int ctgp_page_mode(void *page) {
+    u64 vtable = *(u64 *)page - main_base();
+    if (vtable == GP_PAGE_VTABLE)
+        return 1;
+    return vtable == VS_PAGE_VTABLE ? 2 : 0;
 }
 
-static int virtual_cup(int button, void *page) {
-    int column = ctgp_allowed(page) ? g_column : 0;
-    int row = button / 6, col = (button % 6 + column) % COLUMNS;
+static int grid_cup(int first, int row, int offset) {
+    int col = (first + offset + COLUMNS) % COLUMNS;
     if (col < 6)
         return RETAIL_CUP[row][col];
     return CUSTOM_BASE + (col - 6) * 2 + row;
@@ -105,6 +97,11 @@ static struct SafeString safe(const char *text) {
     return s;
 }
 
+static void *find_pane(void *control, const char *label) {
+    struct SafeString name = safe(label);
+    return MAIN_FN(void *, FN_FINDPANE, void *, struct SafeString *)(control, &name);
+}
+
 void *g_cup_tex[CUSTOM_CUPS];
 static const char *const ICON_PANES[4] = { "P_CupIcon_00", "P_CupIconNml_Decide", "P_CupIconNml_LoopOn", "P_CupIconNml_LoopOff" };
 
@@ -113,20 +110,145 @@ static void show_cup_icon(void *button, int custom) {
     if (!tex)
         return;
     for (int i = 0; i < 4; i++) {
-        struct SafeString name = safe(ICON_PANES[i]);
-        void *pane = MAIN_FN(void *, FN_FINDPANE, void *, struct SafeString *)((char *)button + 0x30, &name);
+        void *pane = find_pane((char *)button + 0x30, ICON_PANES[i]);
         if (pane)
             MAIN_FN(void, FN_SETPANETEX, void *, void *, int)(pane, tex, 1);
     }
 }
 
+// Reuse the stock layout's non-selectable top cups as previews on either edge.
+// The Parts panes and their background controls belong to their own page layout.
+// The course cards and the 12 selectable cup buttons keep their stock geometry.
+#define PAGE_TOP_BUTTONS 0x520
+#define PAGE_LAYOUT_CONTROL 0x578
+#define CONTROL_LAYOUT 0x10
+#define LAYOUT_ROOT_PANE 0x18
+#define BUTTON_CUP_ID 0x3D0
+#define PANE_POSITION 0x30
+#define PANE_FLAGS 0x58
+#define PANE_VISIBLE 1u
+#define PANE_MATRIX_DIRTY (1u << 4)
+
+struct PanePoint { float x, y; };
+struct PickerEdges {
+    void *root;
+    void *panes[SIDE_PANE_COUNT];
+    void *buttons[PREVIEW_CUP_COUNT];
+    struct PanePoint original[SIDE_PANE_COUNT];
+    u8 visible[PREVIEW_CUP_COUNT];
+    int original_cup[PREVIEW_CUP_COUNT];
+    int preview_cup[PREVIEW_CUP_COUNT];
+    int active;
+};
+
+static struct PickerEdges edge_layouts[2];
+static const char *const EDGE_PANES[SIDE_PANE_COUNT] = {
+    "L_CupIcon_12", "L_CupIcon_13", "L_CupIcon_14", "L_CupIcon_15",
+    "L_CupIcon_16", "L_CupIcon_17", "N_ChangeIcon_00"
+};
+
+static void place_pane(void *pane, struct PanePoint point) {
+    struct PanePoint *position = (void *)((char *)pane + PANE_POSITION);
+    if (position->x != point.x || position->y != point.y) {
+        *position = point;
+        *((u8 *)pane + PANE_FLAGS) |= PANE_MATRIX_DIRTY;
+    }
+}
+
+static void native_set_cup(void *button, int cup, int state) {
+    MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, &cup, &state);
+}
+
+static void restore_edges(struct PickerEdges *edges) {
+    if (!edges->active)
+        return;
+    for (int i = 0; i < SIDE_PANE_COUNT; i++)
+        place_pane(edges->panes[i], edges->original[i]);
+    for (int i = 0; i < PREVIEW_CUP_COUNT; i++) {
+        u8 *flags = (u8 *)edges->panes[i] + PANE_FLAGS;
+        *flags = (*flags & ~PANE_VISIBLE) | edges->visible[i];
+        void *button = edges->buttons[i];
+        // The native page may already have reset the decorative icon.
+        if (*(int *)((char *)button + BUTTON_CUP_ID) == edges->preview_cup[i])
+            native_set_cup(button, edges->original_cup[i], 5);
+    }
+    edges->active = 0;
+}
+
+static void update_edges(void *page, int mode, int visible) {
+    void *control = *(void **)((char *)page + PAGE_LAYOUT_CONTROL);
+    if (!control)
+        return;
+    void *layout = *(void **)((char *)control + CONTROL_LAYOUT);
+    if (!layout)
+        return;
+    void *root = *(void **)((char *)layout + LAYOUT_ROOT_PANE);
+    if (!root)
+        return;
+    struct PickerEdges *edges = &edge_layouts[mode - 1];
+    if (!visible && !edges->active)
+        return;
+    void *const *buttons = (void **)((char *)page + PAGE_TOP_BUTTONS);
+    void *panes[SIDE_PANE_COUNT];
+    int same_layout = edges->root == root;
+    for (int i = 0; i < SIDE_PANE_COUNT; i++) {
+        panes[i] = find_pane(control, EDGE_PANES[i]);
+        if (!panes[i])
+            return;
+        same_layout &= edges->panes[i] == panes[i];
+    }
+    for (int i = 0; i < PREVIEW_CUP_COUNT; i++) {
+        if (!buttons[i])
+            return;
+        same_layout &= edges->buttons[i] == buttons[i];
+    }
+    if (!same_layout)
+        edges->active = 0;
+    if (!visible) {
+        restore_edges(edges);
+        return;
+    }
+    if (!edges->active) {
+        edges->root = root;
+        for (int i = 0; i < SIDE_PANE_COUNT; i++) {
+            edges->panes[i] = panes[i];
+            edges->original[i] = *(struct PanePoint *)((char *)panes[i] + PANE_POSITION);
+        }
+        for (int i = 0; i < PREVIEW_CUP_COUNT; i++) {
+            edges->buttons[i] = buttons[i];
+            edges->visible[i] = *((u8 *)edges->panes[i] + PANE_FLAGS) & PANE_VISIBLE;
+            edges->original_cup[i] = *(int *)((char *)buttons[i] + BUTTON_CUP_ID);
+        }
+        edges->active = 1;
+    }
+    for (int i = 0; i < PREVIEW_CUP_COUNT; i++) {
+        int right = i >= 2, row = i % 2;
+        int cup = grid_cup(g_column, row, right ? 6 : -1);
+        edges->preview_cup[i] = cup;
+        void *button = buttons[i];
+        void *pane = edges->panes[i];
+        int *current = (void *)((char *)button + BUTTON_CUP_ID);
+        if (*current != cup) {
+            native_set_cup(button, cup < CUSTOM_BASE ? cup : RETAIL_CUP[row][0], 5);
+            *current = cup;
+        }
+        if (cup >= CUSTOM_BASE)
+            show_cup_icon(button, cup - CUSTOM_BASE);
+        place_pane(pane, (struct PanePoint){right ? 690.0f : -690.0f, row ? 66.0f : 242.0f});
+        *((u8 *)pane + PANE_FLAGS) |= PANE_VISIBLE;
+    }
+    for (int i = 4; i < 6; i++)
+        place_pane(edges->panes[i], (struct PanePoint){edges->original[i].x, 520.0f});
+    place_pane(edges->panes[6], (struct PanePoint){edges->original[6].x, 145.0f});
+}
+
 // ---- cup grid ----
 void grid_setcup(void *button, int *cup, int *state, void *page, long index) {
-    if (!ctgp_allowed(page)) {
+    if (!ctgp_page_mode(page)) {
         MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, cup, state);
         return;
     }
-    int shown = virtual_cup((int)index, page);
+    int shown = grid_cup(g_column, (int)index / 6, (int)index % 6);
     if (shown < CUSTOM_BASE) {
         *cup = shown;
         MAIN_FN(void, FN_SETCUP, void *, int *, int *)(button, cup, state);
@@ -289,7 +411,8 @@ const void *message_override(u32 message_id) {
 // to the Booster page. On the retail page they now slide the grid instead.
 u32 on_input(void *page, void *controller) {
     u32 trigger = *(u32 *)((char *)controller + 0x10);
-    if (!ctgp_allowed(page))
+    int mode = ctgp_page_mode(page);
+    if (!mode)
         return trigger;
     // The icon animation re-applies its own texture after setCup; put the CTGP
     // icons back every frame the page runs.
@@ -304,10 +427,13 @@ u32 on_input(void *page, void *controller) {
     // the stock shoulder buttons did (state 0 = grid, state 1 = Booster page).
     if ((state == 0 || state == 1) && (trigger & X_BUTTON))
         return (trigger & ~(0x1800u | X_BUTTON)) | 0x1000;
-    if (state != 0 || !(trigger & 0x1800))
+    if (state != 0 || !(trigger & 0x1800)) {
+        update_edges(page, mode, state == 0);
         return trigger;
+    }
     g_column = (g_column + ((trigger & 0x1000) ? 1 : COLUMNS - 1)) % COLUMNS;
     MAIN_FN(void, FN_UPDATECUPUI, void *, int)(page, 1);
+    update_edges(page, mode, 1);
     return trigger & ~0x1800u;
 }
 

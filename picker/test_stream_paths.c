@@ -15,6 +15,16 @@ u32 call_slot(void *handle, const char *path, int mode, void *slot) {
 }
 
 int main(void) {
+    for (int first = 0; first < COLUMNS; first++) {
+        for (int row = 0; row < 2; row++) {
+            assert(grid_cup(first, row, -1) == grid_cup((first + COLUMNS - 1) % COLUMNS, row, 0));
+            assert(grid_cup(first, row, 6) == grid_cup((first + 1) % COLUMNS, row, 5));
+            assert(grid_cup(first, row, -1) != grid_cup(first, row, 6));
+        }
+    }
+    assert(grid_cup(0, 0, -1) == CUSTOM_BASE + 14);
+    assert(grid_cup(0, 1, 6) == CUSTOM_BASE + 1);
+    assert(grid_cup(13, 0, 6) == 10);
     char source[128], expected[128], result[128];
     for (int course = 0; course < 64; course++) {
         int position = course % 4;
