@@ -11,6 +11,7 @@ import zipfile
 
 from .assets import select_assets, STREAM_PREFIX
 from .layout import asset_path
+from .navigation_assets import install_arrow
 
 
 CHUNK_SIZE = 1024 * 1024
@@ -209,3 +210,4 @@ def extract_assets(archive, romfs):
             with path.open('rb') as audio:
                 if audio.read(4) != b'FSTM':
                     raise ValueError(f'Invalid race stream {target}')
+    install_arrow(archive, romfs)
