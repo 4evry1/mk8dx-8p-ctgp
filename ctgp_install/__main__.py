@@ -17,11 +17,11 @@ from .patches import PICKER, build_patches
 
 
 UPSTREAM_ZIP = (
-    'https://github.com/LorenzoMorelli/mk8dx-8p/releases/download/v0.1.0/'
-    'mk8dx-8p-release-cfd47bb.zip'
+    'https://github.com/LorenzoMorelli/mk8dx-8p/releases/download/v0.2.0/'
+    'mk8dx-8p-release-v0.2.0.zip'
 )
-UPSTREAM_SHA256 = '26111d1543f8207d95da2b448e43bdd76f0bdc76295fab03faf05360f1873cb1'
-UPSTREAM_SIZE = 118294
+UPSTREAM_SHA256 = 'e939b94a2881115289fbe1787f3ea1e6fef9f37b9a5bc8ede0f67cab607b081c'
+UPSTREAM_SIZE = 125344
 
 # The CNMT and program fingerprints identify the supported retail game and update.
 # PFS0 container names, alignment, certificates and tickets can vary by dumper.
@@ -54,7 +54,7 @@ def install_eight_player(exefs, local_zip):
         with urlopen(req, timeout=30) as source:
             payload = source.read(UPSTREAM_SIZE + 1)
         if len(payload) != UPSTREAM_SIZE or hashlib.sha256(payload).hexdigest() != UPSTREAM_SHA256:
-            raise ValueError('Expected the original mk8dx-8p v0.1.0 release ZIP')
+            raise ValueError('Expected the pinned mk8dx-8p release ZIP')
     else:
         payload = local_zip.read_bytes()
     with ZipFile(BytesIO(payload)) as archive:
