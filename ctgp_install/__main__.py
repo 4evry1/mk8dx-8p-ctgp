@@ -53,11 +53,10 @@ def install_eight_player(exefs, local_zip):
         req = Request(UPSTREAM_ZIP, headers={'User-Agent': 'mk8dx-8p-ctgp-installer'})
         with urlopen(req, timeout=30) as source:
             payload = source.read(UPSTREAM_SIZE + 1)
+        if len(payload) != UPSTREAM_SIZE or hashlib.sha256(payload).hexdigest() != UPSTREAM_SHA256:
+            raise ValueError('Expected the original mk8dx-8p v0.1.0 release ZIP')
     else:
-        with local_zip.open('rb') as source:
-            payload = source.read(UPSTREAM_SIZE + 1)
-    if len(payload) != UPSTREAM_SIZE or hashlib.sha256(payload).hexdigest() != UPSTREAM_SHA256:
-        raise ValueError('Expected the original mk8dx-8p v0.1.0 release ZIP')
+        payload = local_zip.read_bytes()
     with ZipFile(BytesIO(payload)) as archive:
         for name in ('main.npdm', 'subsdk9'):
             data = archive.read(f'atmosphere/contents/{TITLE}/exefs/{name}')

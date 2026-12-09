@@ -19,7 +19,7 @@ Download `mk8dx-8p-ctgp-v0.1.1.zip` from the [GitHub release](https://github.com
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"
 ```
 
-The builder checks the SHA-256 of the bundled patches and downloads the pinned [mk8dx-8p v0.1.0 release](https://github.com/LorenzoMorelli/mk8dx-8p/releases/tag/v0.1.0). Pass `--eight-player-zip` with that upstream ZIP to build offline. The output folder must be new.
+The builder checks the SHA-256 of the bundled patches and downloads the pinned [mk8dx-8p v0.1.0 release](https://github.com/LorenzoMorelli/mk8dx-8p/releases/tag/v0.1.0). Pass `--eight-player-zip` with that upstream ZIP, or a newer mk8dx-8p release ZIP, to build offline. The output folder must be new.
 
 If you cloned the source, you can pass `--patch-zip` with the separate `mk8dx-8p-ctgp-patches.zip` from the release. To compile the patches yourself, install [Zig 0.17.1](https://pypi.org/project/ziglang/0.17.1/) with `python -m pip install ziglang==0.17.1` and run the original build command from the clone. The optional `--zig` points at an installed Zig executable.
 
