@@ -9,9 +9,9 @@ from unittest.mock import patch
 import zipfile
 
 from ctgp_install.archives import Pfs, ZipRomFs
-from ctgp_install.__main__ import verify_nsp
+from ctgp_install.__main__ import install_eight_player, UPSTREAM_SIZE, verify_nsp
 from ctgp_install.assets import resource_paths
-from ctgp_install.layout import BUILD_ID
+from ctgp_install.layout import BUILD_ID, TITLE
 from ctgp_install.navigation_assets import extract_arrow
 from ctgp_install import prebuilt
 from ctgp_install.publication import identity_at, linux_renamer
@@ -113,6 +113,18 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((graphics / (BUILD_ID + '.ips')).read_bytes(), data[2])
         with self.assertRaisesRegex(ValueError, 'checksum'):
             prebuilt.install(patch_zip, exefs, picker, graphics)
+
+    def test_eight_player_zip_larger_than_the_pinned_release(self):
+        archive = self.root / 'eightplayer.zip'
+        subsdk9 = bytes(UPSTREAM_SIZE + 1)
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr(f'atmosphere/contents/{TITLE}/exefs/main.npdm', b'npdm')
+            bundle.writestr(f'atmosphere/contents/{TITLE}/exefs/subsdk9', subsdk9)
+        exefs = self.root / 'exefs'
+        exefs.mkdir()
+        install_eight_player(exefs, archive)
+        self.assertEqual((exefs / 'main.npdm').read_bytes(), b'npdm')
+        self.assertEqual((exefs / 'subsdk9').read_bytes(), subsdk9)
 
     def fixture_bundle(self):
         bundle, sd = self.root / 'bundle', self.root / 'sd'
