@@ -91,7 +91,8 @@ def main(argv=None):
     pack.add_argument('--update', required=True, type=Path, help='your 4.0.1 update NSP (v1507328)')
     pack.add_argument('--ctgp', required=True, type=Path, help='CTGP Deluxe 1.1.1 ZIP or MSP')
     pack.add_argument('--output', required=True, type=Path, help='new directory for the bundle')
-    pack.add_argument('--eight-player-zip', type=Path, help='use a local upstream release ZIP instead of the bundled copy')
+    pack.add_argument('--eight-player-zip', type=Path, help='use a local upstream release ZIP instead of the bundled copy; '
+         'a newer upstream release is accepted with a warning')
     patches = pack.add_mutually_exclusive_group()
     patches.add_argument('--patch-zip', type=Path, help='use the prebuilt GitHub release patches')
     patches.add_argument('--zig', type=Path, help='compile from source with this Zig executable')

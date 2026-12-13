@@ -130,6 +130,34 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((exefs / 'main.npdm').read_bytes(), b'npdm')
         self.assertEqual((exefs / 'subsdk9').read_bytes(), b'8p')
 
+    def test_local_upstream_zip_larger_than_the_pin_is_an_override(self):
+        # Adapted from PR #2: an explicit local ZIP may be a newer
+        # upstream release than the pin and must be read in full.
+        local = self.root / 'eightplayer.zip'
+        subsdk9 = bytes(upstream.ARCHIVE_SIZE + 1)
+        with zipfile.ZipFile(local, 'w') as archive:
+            archive.writestr(f'atmosphere/contents/{upstream.TITLE}/exefs/main.npdm', b'npdm')
+            archive.writestr(f'atmosphere/contents/{upstream.TITLE}/exefs/subsdk9', subsdk9)
+        exefs = self.root / 'exefs'
+        exefs.mkdir()
+        with patch.object(upstream, 'urlopen', side_effect=AssertionError('downloaded')):
+            upstream.install(exefs, local)
+        self.assertEqual((exefs / 'main.npdm').read_bytes(), b'npdm')
+        self.assertEqual((exefs / 'subsdk9').read_bytes(), subsdk9)
+        # Release packaging still requires the pinned release.
+        with self.assertRaisesRegex(ValueError, 'Expected the original'):
+            upstream.payload(local)
+
+    def test_local_upstream_zip_without_expected_members_is_rejected(self):
+        local = self.root / 'eightplayer.zip'
+        with zipfile.ZipFile(local, 'w') as archive:
+            archive.writestr('README.md', b'not an eight-player release')
+        exefs = self.root / 'exefs'
+        exefs.mkdir()
+        with self.assertRaisesRegex(ValueError, 'does not contain'):
+            upstream.install(exefs, local)
+        self.assertEqual(list(exefs.iterdir()), [])
+
     def test_installer_archive_bundles_upstream_zip(self):
         patches = self.root / prebuilt.ARCHIVE_NAME
         patches.write_bytes(b'patches')
