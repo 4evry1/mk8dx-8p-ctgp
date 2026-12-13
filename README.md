@@ -13,7 +13,7 @@ Keep the game dumps, CTGP archive and generated bundle on your computer. The rep
 
 ## Build the bundle
 
-Download `mk8dx-8p-ctgp-v0.1.1.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.1) and extract it. It includes the prebuilt picker module, both patches and the pinned upstream eight-player release, so building needs no downloads. Run this from the extracted folder with your own paths in a shell or PowerShell.
+Download `mk8dx-8p-ctgp-v0.1.2.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.2) and extract it. It includes the prebuilt picker module, both patches and the pinned upstream eight-player release, so building needs no downloads. Run this from the extracted folder with your own paths in a shell or PowerShell.
 
 ```sh
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"
