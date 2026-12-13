@@ -16,13 +16,13 @@ from zipfile import ZipFile
 from .layout import TITLE
 
 
-ARCHIVE_NAME = 'mk8dx-8p-release-v0.1.0.zip'
+ARCHIVE_NAME = 'mk8dx-8p-release-v0.3.0.zip'
 ARCHIVE_URL = (
-    'https://github.com/LorenzoMorelli/mk8dx-8p/releases/download/v0.1.0/'
+    'https://github.com/LorenzoMorelli/mk8dx-8p/releases/download/v0.3.0/'
     + ARCHIVE_NAME
 )
-ARCHIVE_SHA256 = '26111d1543f8207d95da2b448e43bdd76f0bdc76295fab03faf05360f1873cb1'
-ARCHIVE_SIZE = 118294
+ARCHIVE_SHA256 = 'cbb61fdeceaecd9b1e4c238471cf1fcde0ba04759c9e96fb62d508f562116017'
+ARCHIVE_SIZE = 125111
 BUNDLED_ARCHIVE = Path(__file__).resolve().parents[1] / ARCHIVE_NAME
 
 
@@ -38,7 +38,7 @@ def payload(local_zip=None):
         with Path(local_zip).open('rb') as source:
             data = source.read(ARCHIVE_SIZE + 1)
     if len(data) != ARCHIVE_SIZE or hashlib.sha256(data).hexdigest() != ARCHIVE_SHA256:
-        raise ValueError('Expected the original mk8dx-8p v0.1.0 release ZIP')
+        raise ValueError('Expected the original mk8dx-8p v0.3.0 release ZIP')
     return data
 
 
