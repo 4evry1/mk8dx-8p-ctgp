@@ -50,6 +50,16 @@ atmosphere/exefs_patches/mk8dx-401-ctgp-graphics-buffer/
 
 An interrupted card copy can leave `.mk8dx-8p-ctgp-installing` at the SD root. With the installer stopped, move that folder and any partial payload directories to your computer before retrying. The bundle stays available for verification and reinstall.
 
+## Cutting a release
+
+Push a version tag (`git tag v0.1.3 && git push origin v0.1.3`) or run the
+Release workflow manually from the Actions tab with the version tag. The
+workflow runs the tests, builds the release assets (downloading the pinned
+upstream ZIP and verifying its SHA-256 before bundling it), and publishes
+the GitHub release. Put custom notes in `.github/release-notes/<tag>.md`;
+without that file GitHub generates notes from the commits since the last
+release.
+
 ## Verification and credits
 
 - The bundle produced from the tested 4.0.1 NSPs and CTGP 1.1.1 MSP matches 1,076 files from the existing setup. The rebuilt picker preserves stock cup states and removes diagnostic writes. In Eden, it displayed the retail, Booster Course Pass and Boo Cup cards and loaded Omatsuri Circuit with eight virtual controllers. The original implementation reached that race’s final lap in Eden, and the Switch installation and race music were checked on hardware. An eight-physical-controller race is still pending for this bundle; community testing of the v0.2.0-based bundle (see PR #2) ran eight-player mode on real Switch hardware successfully.
