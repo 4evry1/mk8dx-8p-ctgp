@@ -13,13 +13,13 @@ Keep the game dumps, CTGP archive and generated bundle on your computer. The rep
 
 ## Build the bundle
 
-Download `mk8dx-8p-ctgp-v0.1.1.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.1) and extract it. It includes the prebuilt picker module and both patches. Run this from the extracted folder with your own paths in a shell or PowerShell.
+Download `mk8dx-8p-ctgp-v0.1.1.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.1) and extract it. It includes the prebuilt picker module, both patches and the pinned upstream eight-player release, so building needs no downloads. Run this from the extracted folder with your own paths in a shell or PowerShell.
 
 ```sh
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"
 ```
 
-The builder checks the SHA-256 of the bundled patches and downloads the pinned [mk8dx-8p v0.1.0 release](https://github.com/LorenzoMorelli/mk8dx-8p/releases/tag/v0.1.0). Pass `--eight-player-zip` with that upstream ZIP to build offline. The output folder must be new.
+The builder checks the SHA-256 of the bundled patches and of the bundled [mk8dx-8p v0.1.0 release](https://github.com/LorenzoMorelli/mk8dx-8p/releases/tag/v0.1.0). From a source clone without the bundled upstream ZIP, it downloads that pinned release instead; pass `--eight-player-zip` with a local copy to override either. The output folder must be new.
 
 If you cloned the source, you can pass `--patch-zip` with the separate `mk8dx-8p-ctgp-patches.zip` from the release. To compile the patches yourself, install [Zig 0.17.1](https://pypi.org/project/ziglang/0.17.1/) with `python -m pip install ziglang==0.17.1` and run the original build command from the clone. The optional `--zig` points at an installed Zig executable.
 
@@ -54,5 +54,5 @@ An interrupted card copy can leave `.mk8dx-8p-ctgp-installing` at the SD root. W
 
 - The bundle produced from the tested 4.0.1 NSPs and CTGP 1.1.1 MSP matches 1,076 files from the existing setup. The rebuilt picker preserves stock cup states and removes diagnostic writes. In Eden, it displayed the retail, Booster Course Pass and Boo Cup cards and loaded Omatsuri Circuit with eight virtual controllers. The original implementation reached that race’s final lap in Eden, and the Switch installation and race music were checked on hardware. An eight-physical-controller race is still pending.
 - Run `python -m unittest discover -s tests -v` to check archive handling, overlay selection, and SD copy and conflict behavior.
-- Eight-player split screen is Lorenzo Morelli’s [mk8dx-8p](https://github.com/LorenzoMorelli/mk8dx-8p), licensed GPL-2.0. The installer uses the upstream release directly. Course, preview and soundtrack credits are listed by the [CTGP Deluxe team](https://www.ctgpdx.com/credits), whose archive is for [personal use](https://www.ctgpdx.com/disclaimer).
+- Eight-player split screen is Lorenzo Morelli’s [mk8dx-8p](https://github.com/LorenzoMorelli/mk8dx-8p), licensed GPL-2.0 (see `LICENSE-mk8dx-8p.txt`). Release archives bundle the unmodified upstream v0.1.0 ZIP, verified against its pinned SHA-256, so installs do not depend on the upstream asset staying available. Course, preview and soundtrack credits are listed by the [CTGP Deluxe team](https://www.ctgpdx.com/credits), whose archive is for [personal use](https://www.ctgpdx.com/disclaimer).
 - The installer and compatibility source in this repository use the [MIT license](LICENSE).

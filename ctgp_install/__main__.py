@@ -2,26 +2,17 @@
 
 import argparse
 import hashlib
-from io import BytesIO
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from urllib.request import Request, urlopen
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
-from . import prebuilt, sd
+from . import prebuilt, sd, upstream
 from .archives import Pfs, ctgp_archive, extract_assets, hash_region, read_at
-from .layout import PAYLOAD_ROOTS, TITLE
+from .layout import PAYLOAD_ROOTS
 from .patches import PICKER, build_patches
 
-
-UPSTREAM_ZIP = (
-    'https://github.com/LorenzoMorelli/mk8dx-8p/releases/download/v0.1.0/'
-    'mk8dx-8p-release-cfd47bb.zip'
-)
-UPSTREAM_SHA256 = '26111d1543f8207d95da2b448e43bdd76f0bdc76295fab03faf05360f1873cb1'
-UPSTREAM_SIZE = 118294
 
 # The CNMT and program fingerprints identify the supported retail game and update.
 # PFS0 container names, alignment, certificates and tickets can vary by dumper.
@@ -48,22 +39,6 @@ def verify_nsp(path, spec, label):
             raise ValueError(f'Mario Kart 8 Deluxe {label} program checksum differs: {path}')
 
 
-def install_eight_player(exefs, local_zip):
-    if local_zip is None:
-        req = Request(UPSTREAM_ZIP, headers={'User-Agent': 'mk8dx-8p-ctgp-installer'})
-        with urlopen(req, timeout=30) as source:
-            payload = source.read(UPSTREAM_SIZE + 1)
-    else:
-        with local_zip.open('rb') as source:
-            payload = source.read(UPSTREAM_SIZE + 1)
-    if len(payload) != UPSTREAM_SIZE or hashlib.sha256(payload).hexdigest() != UPSTREAM_SHA256:
-        raise ValueError('Expected the original mk8dx-8p v0.1.0 release ZIP')
-    with ZipFile(BytesIO(payload)) as archive:
-        for name in ('main.npdm', 'subsdk9'):
-            data = archive.read(f'atmosphere/contents/{TITLE}/exefs/{name}')
-            (exefs / name).write_bytes(data)
-
-
 def build(args):
     print('Checking the base game and 4.0.1 update program checksums', flush=True)
     verify_nsp(args.base, BASE_NSP, 'base game')
@@ -81,7 +56,7 @@ def build(args):
             title = bundle / PAYLOAD_ROOTS[0]
             exefs = title / 'exefs'
             exefs.mkdir(parents=True)
-            install_eight_player(exefs, args.eight_player_zip)
+            upstream.install(exefs, args.eight_player_zip)
             archive = args.patch_zip
             if archive is None and args.zig is None and prebuilt.BUNDLED_ARCHIVE.is_file():
                 archive = prebuilt.BUNDLED_ARCHIVE
@@ -116,7 +91,7 @@ def main(argv=None):
     pack.add_argument('--update', required=True, type=Path, help='your 4.0.1 update NSP (v1507328)')
     pack.add_argument('--ctgp', required=True, type=Path, help='CTGP Deluxe 1.1.1 ZIP or MSP')
     pack.add_argument('--output', required=True, type=Path, help='new directory for the bundle')
-    pack.add_argument('--eight-player-zip', type=Path, help='use a local upstream release ZIP instead of downloading it')
+    pack.add_argument('--eight-player-zip', type=Path, help='use a local upstream release ZIP instead of the bundled copy')
     patches = pack.add_mutually_exclusive_group()
     patches.add_argument('--patch-zip', type=Path, help='use the prebuilt GitHub release patches')
     patches.add_argument('--zig', type=Path, help='compile from source with this Zig executable')

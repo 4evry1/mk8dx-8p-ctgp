@@ -13,7 +13,7 @@ from ctgp_install.__main__ import verify_nsp
 from ctgp_install.assets import resource_paths
 from ctgp_install.layout import BUILD_ID
 from ctgp_install.navigation_assets import extract_arrow
-from ctgp_install import prebuilt
+from ctgp_install import prebuilt, release, upstream
 from ctgp_install.publication import identity_at, linux_renamer
 from ctgp_install.sd import PACKAGE_MANIFEST, PAYLOAD_ROOTS, install, seal, verify
 
@@ -113,6 +113,34 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((graphics / (BUILD_ID + '.ips')).read_bytes(), data[2])
         with self.assertRaisesRegex(ValueError, 'checksum'):
             prebuilt.install(patch_zip, exefs, picker, graphics)
+
+    def test_bundled_upstream_zip_is_used_without_downloading(self):
+        bundled = self.root / upstream.ARCHIVE_NAME
+        with zipfile.ZipFile(bundled, 'w') as archive:
+            archive.writestr(f'atmosphere/contents/{upstream.TITLE}/exefs/main.npdm', b'npdm')
+            archive.writestr(f'atmosphere/contents/{upstream.TITLE}/exefs/subsdk9', b'8p')
+        data = bundled.read_bytes()
+        exefs = self.root / 'exefs'
+        exefs.mkdir()
+        with patch.object(upstream, 'BUNDLED_ARCHIVE', bundled), \
+                patch.object(upstream, 'ARCHIVE_SIZE', len(data)), \
+                patch.object(upstream, 'ARCHIVE_SHA256', sha256(data).hexdigest()), \
+                patch.object(upstream, 'urlopen', side_effect=AssertionError('downloaded')):
+            upstream.install(exefs)
+        self.assertEqual((exefs / 'main.npdm').read_bytes(), b'npdm')
+        self.assertEqual((exefs / 'subsdk9').read_bytes(), b'8p')
+
+    def test_installer_archive_bundles_upstream_zip(self):
+        patches = self.root / prebuilt.ARCHIVE_NAME
+        patches.write_bytes(b'patches')
+        bundled = self.root / upstream.ARCHIVE_NAME
+        bundled.write_bytes(b'upstream')
+        installer = self.root / 'installer.zip'
+        release.write_installer_archive(installer, patches, bundled)
+        with zipfile.ZipFile(installer) as archive:
+            self.assertEqual(archive.read(upstream.ARCHIVE_NAME), b'upstream')
+            self.assertIn('LICENSE-mk8dx-8p.txt', archive.namelist())
+            self.assertIn('ctgp_install/upstream.py', archive.namelist())
 
     def fixture_bundle(self):
         bundle, sd = self.root / 'bundle', self.root / 'sd'
