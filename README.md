@@ -2,18 +2,25 @@
 
 Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original Nintendo Switch. It combines local eight-player split screen with 16 extra CTGP cups, 64 custom courses, source tabs on the course cards, and CTGP’s regular and final-lap race music. CTGP’s original yellow arrows and side tabs point to the neighboring cup columns, and X hints mark the switch to and from the Booster Course Pass. The title and menus use stock game audio.
 
-## What you need
+## Make SD files for an installed game
 
-- An original Switch already set up with [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), and eight compatible controllers for full split screen.
-- Separate, unmodified NSP dumps of your own Mario Kart 8 Deluxe base game and its **4.0.1 update (`v1507328`)**. If the game is already installed on your Switch, [DBI’s Installed games MTP storage](https://github.com/rashevskyv/dbi#run-mtp-responder) can export the base and update separately. Use your own Booster Course Pass DLC if you want those retail cups.
-- Your local copy of [CTGP Deluxe 1.1.1](https://www.ctgpdx.com/download), as the ZIP with its RomFS tree or as an MSP containing `romfs.bin`. The official standalone CTGP release targets 3.0.3. This installer builds its own 4.0.1 overlay from the archive.
-- Python 3.11 or newer and about 6 GiB free on both the computer and SD card for the overlay.
+You need an original Switch running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), Mario Kart 8 Deluxe **Ver. 4.0.1**, and your own [CTGP Deluxe 1.1.1 ZIP or MSP](https://www.ctgpdx.com/download). The official CTGP package targets 3.0.3. This tool selects the courses, artwork, and music for the 4.0.1 overlay. Keep your generated SD ZIP for personal use.
 
-Keep the game dumps, CTGP archive and generated bundle on your computer. The repository contains installer and compatibility code. The builder checks the title metadata and full program checksums of the supported NSPs, then selects the required files, including the original navigation arrow texture, from your CTGP archive. Console keys are unnecessary.
+1. On the Switch HOME Menu, highlight Mario Kart, press **+**, and check that it shows **Ver. 4.0.1**. Close the game.
+2. On your computer, download the versioned **installer ZIP** from the [latest release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest) and extract it. You need Python 3.11 or newer, about 10 GiB of free working space on the computer, and 6 GiB free on the SD card.
+3. Open **Make SD ZIP.py** with Python. Confirm the game version, select the CTGP archive, and choose a folder on your computer. When verification finishes, open the new **MK8DX-4.0.1-SD** folder and extract **MK8DX-4.0.1-SD.zip** on your computer.
+4. Back up your saves. Move any existing Mario Kart overlay at the [three destination paths](#verify-or-roll-back) and any other patches for build ID `158C0C7399AABD7BF83795C2EF3484C7` off the card first. Copy the extracted title and the two patch folders into their matching locations under the SD card’s existing `atmosphere` folder. With DBI MTP, open **1: SD Card**. With an SD reader, eject the card after the copy completes.
+5. Boot Atmosphère and open Mario Kart. Select **Multiplayer → 8P → Grand Prix** or **VS Race**. Eight compatible controllers are needed for full split screen. Your installed Booster Course Pass DLC supplies the retail DLC cups.
 
-## Build the bundle
+The command-line equivalent works without the Tk file chooser. Run it from the extracted installer folder, using a new output directory. Both methods build and check the same SD ZIP offline. The version is the one you checked on your Switch.
 
-Download the versioned installer ZIP (named like `mk8dx-8p-ctgp-v0.1.2.zip`) from the [latest GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest) and extract it. It includes the prebuilt picker module, both patches and the pinned upstream eight-player release, so building needs no downloads. Run this from the extracted folder with your own paths in a shell or PowerShell.
+```sh
+python -m ctgp_install sd-zip --installed-version 4.0.1 --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/sd-files"
+```
+
+## Build a folder using verified game dumps
+
+If you want the installer to check the base and update program checksums, supply separate, unmodified NSP dumps of your own game and 4.0.1 update (`v1507328`). [DBI’s Installed games storage](https://github.com/rashevskyv/dbi#run-mtp-responder) can export them separately. Run this from the extracted installer folder to produce a bundle folder and verification manifest.
 
 ```sh
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"
@@ -25,7 +32,9 @@ If you cloned the source, you can pass `--patch-zip` with the separate `mk8dx-8p
 
 ## Install on your Switch
 
-1. Back up your Mario Kart saves and any existing Mario Kart overlay to your computer. Install the base and update you supplied through your usual game-installation workflow. With [DBI](https://github.com/rashevskyv/dbi#run-mtp-responder), open **Run MTP responder** and copy your NSPs to **SD install**. Confirm that Mario Kart shows **Ver. 4.0.1** and fully close it.
+For the bundle folder produced by `build`, use the steps below.
+
+1. Back up your Mario Kart saves and any existing Mario Kart overlay to your computer. Check that the installed game shows **Ver. 4.0.1** and fully close it.
 2. Power off the console and mount its SD card. On Linux, replace `/path/to/SD` with its mount path. The installer checks for Atmosphère and patch conflicts, then stages and verifies the files before activating them.
 
    ```sh
@@ -38,7 +47,7 @@ On Windows or macOS, or when using DBI’s USB SD storage, copy the three folder
 
 ## Verify or roll back
 
-Verify the bundle on your computer with `python -m ctgp_install verify --bundle "out/switch"`. Add `--sd-root "/path/to/SD"` to verify the installed files on a mounted SD card.
+For the folder produced by the `build` command, verify the bundle on your computer with `python -m ctgp_install verify --bundle "out/switch"`. Add `--sd-root "/path/to/SD"` to verify the installed files on a mounted SD card.
 
 This overlay owns three directories. For rollback, close the game, move those directories from the SD card to your computer, and restore your previous overlay from backup.
 

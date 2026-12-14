@@ -5,13 +5,12 @@ import hashlib
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
-from . import prebuilt, sd, upstream
-from .archives import Pfs, ctgp_archive, extract_assets, hash_region, read_at
-from .layout import PAYLOAD_ROOTS
-from .patches import PICKER, build_patches
+from . import sd
+from .archives import Pfs, hash_region, read_at
+from .builder import build_files
+from .layout import GAME_VERSION
 
 
 # The CNMT and program fingerprints identify the supported retail game and update.
@@ -43,44 +42,8 @@ def build(args):
     print('Checking the base game and 4.0.1 update program checksums', flush=True)
     verify_nsp(args.base, BASE_NSP, 'base game')
     verify_nsp(args.update, UPDATE_NSP, '4.0.1 update (v1507328)')
-    out = args.output.resolve()
-    if out.exists():
-        raise ValueError(f'Output already exists: {out}')
-    out.parent.mkdir(parents=True, exist_ok=True)
-    lock = out.with_name(f'.{out.name}.building')
-    lock.mkdir()
-    try:
-        with TemporaryDirectory(prefix='mk8dx-', dir=out.parent) as temp:
-            work = Path(temp)
-            bundle = work / 'bundle'
-            title = bundle / PAYLOAD_ROOTS[0]
-            exefs = title / 'exefs'
-            exefs.mkdir(parents=True)
-            upstream.install(exefs, args.eight_player_zip)
-            archive = args.patch_zip
-            if archive is None and args.zig is None and prebuilt.BUNDLED_ARCHIVE.is_file():
-                archive = prebuilt.BUNDLED_ARCHIVE
-            picker, graphics = (bundle / relative for relative in PAYLOAD_ROOTS[1:])
-            if archive is not None:
-                print('Checking and installing the prebuilt patches', flush=True)
-                prebuilt.install(archive, exefs, picker, graphics)
-            else:
-                if not (PICKER / 'slots.inc').is_file():
-                    if args.zig is not None:
-                        raise ValueError('Compile from a source checkout, or run the installer without --zig to use its patches.')
-                    raise ValueError(f'{prebuilt.ARCHIVE_NAME} is missing. Re-extract the full installer release ZIP.')
-                build_patches(work / 'compile', exefs, picker, graphics, args.zig)
-            print('Reading CTGP Deluxe 1.1.1 and building the 64-course overlay', flush=True)
-            with ctgp_archive(args.ctgp) as archive:
-                extract_assets(archive, title / 'romfs')
-            sd.seal(bundle)
-            files = sd.verify(bundle)
-            if out.exists():
-                raise ValueError(f'Output appeared during build: {out}')
-            bundle.rename(out)
-    finally:
-        lock.rmdir()
-    print(f'Built and verified {files} overlay files in {out}')
+    build_files(args.ctgp, args.output, as_zip=False, eight_player_zip=args.eight_player_zip,
+                patch_zip=args.patch_zip, zig=args.zig)
 
 
 def main(argv=None):
@@ -96,6 +59,11 @@ def main(argv=None):
     patches = pack.add_mutually_exclusive_group()
     patches.add_argument('--patch-zip', type=Path, help='use the prebuilt GitHub release patches')
     patches.add_argument('--zig', type=Path, help='compile from source with this Zig executable')
+    sd_zip = commands.add_parser('sd-zip', help='make SD-card files for an already-installed game')
+    sd_zip.add_argument('--installed-version', choices=[GAME_VERSION], required=True,
+                        help='version you confirmed on the Switch')
+    sd_zip.add_argument('--ctgp', required=True, type=Path, help='your CTGP Deluxe 1.1.1 ZIP or MSP')
+    sd_zip.add_argument('--output', required=True, type=Path, help='new folder to receive the SD ZIP')
     copy = commands.add_parser('install', help='install a verified bundle on a mounted Atmosphère SD')
     copy.add_argument('--bundle', required=True, type=Path)
     copy.add_argument('--sd-root', required=True, type=Path)
@@ -106,6 +74,8 @@ def main(argv=None):
     try:
         if args.command == 'build':
             build(args)
+        elif args.command == 'sd-zip':
+            build_files(args.ctgp, args.output, as_zip=True)
         elif args.command == 'install':
             count = sd.install(args.bundle.resolve(), args.sd_root.resolve())
             print(f'Installed and verified {count} overlay files. Eject the SD card before removing it.')

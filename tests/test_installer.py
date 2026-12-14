@@ -1,5 +1,6 @@
+from contextlib import redirect_stderr
 from pathlib import Path
-from io import BytesIO
+from io import BytesIO, StringIO
 from hashlib import sha256
 import struct
 import sys
@@ -9,7 +10,8 @@ from unittest.mock import patch
 import zipfile
 
 from ctgp_install.archives import Pfs, ZipRomFs
-from ctgp_install.__main__ import verify_nsp
+from ctgp_install.__main__ import main, verify_nsp
+from ctgp_install.builder import build_files, write_sd_zip
 from ctgp_install.assets import resource_paths
 from ctgp_install.layout import BUILD_ID
 from ctgp_install.navigation_assets import extract_arrow
@@ -169,6 +171,8 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(archive.read(upstream.ARCHIVE_NAME), b'upstream')
             self.assertIn('LICENSE-mk8dx-8p.txt', archive.namelist())
             self.assertIn('ctgp_install/upstream.py', archive.namelist())
+            self.assertIn('Make SD ZIP.py', archive.namelist())
+            self.assertIn('ctgp_install/desktop.py', archive.namelist())
 
     def fixture_bundle(self):
         bundle, sd = self.root / 'bundle', self.root / 'sd'
@@ -181,6 +185,45 @@ class InstallerTests(unittest.TestCase):
             path.write_bytes(b'payload')
         seal(bundle)
         return bundle, sd
+
+    def test_sd_zip_contains_only_verified_files_at_sd_root(self):
+        bundle, _ = self.fixture_bundle()
+        (bundle / 'personal.txt').write_text('private')
+        output = self.root / 'files.zip'
+        write_sd_zip(bundle, output)
+        with zipfile.ZipFile(output) as archive:
+            names = {(root / 'fixture').as_posix() for root in PAYLOAD_ROOTS}
+            self.assertEqual(set(archive.namelist()), names)
+            for name in names:
+                self.assertEqual(archive.read(name), b'payload')
+        (bundle / PAYLOAD_ROOTS[0] / 'fixture').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            write_sd_zip(bundle, self.root / 'changed.zip')
+
+    def test_installed_game_version_and_dump_requirements(self):
+        shared = ['--ctgp', 'ctgp.zip', '--output', str(self.root / 'result')]
+        for args in (['sd-zip'], ['sd-zip', '--installed-version', '3.0.3'],
+                     ['build', '--base', 'base.nsp']):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as failure:
+                main(args + shared)
+            self.assertEqual(failure.exception.code, 2)
+        with patch('ctgp_install.__main__.build_files') as build:
+            main(['sd-zip', '--installed-version', '4.0.1', *shared])
+            build.assert_called_once_with(Path('ctgp.zip'), self.root / 'result', as_zip=True)
+
+    def test_failed_release_build_cleans_staging_and_keeps_existing_output(self):
+        bundled = self.root / 'bad-upstream.zip'
+        bundled.write_bytes(b'wrong pinned payload')
+        output = self.root / 'result'
+        with patch.object(upstream, 'BUNDLED_ARCHIVE', bundled):
+            with self.assertRaisesRegex(ValueError, 'original mk8dx'):
+                build_files(self.root / 'ctgp.zip', output, as_zip=True)
+        self.assertEqual(list(self.root.iterdir()), [bundled])
+        output.mkdir()
+        (output / 'previous').write_bytes(b'keep')
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            build_files(self.root / 'ctgp.zip', output, as_zip=True)
+        self.assertEqual((output / 'previous').read_bytes(), b'keep')
 
     @linux_install_test
     def test_bundle_integrity_install_and_resume(self):

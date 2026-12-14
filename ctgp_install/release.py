@@ -33,6 +33,7 @@ def write_installer_archive(output, patch_archive, upstream_archive):
     with ZipFile(output, 'x', ZIP_DEFLATED) as archive:
         for name in ('LICENSE', 'LICENSE-mk8dx-8p.txt', 'README.md'):
             archive.write(PROJECT_ROOT / name, name)
+        archive.writestr('Make SD ZIP.py', 'from ctgp_install.desktop import main\n\nif __name__ == "__main__":\n    main()\n')
         for path in sorted((PROJECT_ROOT / 'ctgp_install').glob('*.py')):
             archive.write(path, path.relative_to(PROJECT_ROOT).as_posix())
         archive.write(patch_archive, prebuilt.ARCHIVE_NAME)
