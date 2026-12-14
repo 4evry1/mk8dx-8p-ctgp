@@ -13,7 +13,7 @@ Keep the game dumps, CTGP archive and generated bundle on your computer. The rep
 
 ## Build the bundle
 
-Download `mk8dx-8p-ctgp-v0.1.2.zip` from the [GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/tag/v0.1.2) and extract it. It includes the prebuilt picker module, both patches and the pinned upstream eight-player release, so building needs no downloads. Run this from the extracted folder with your own paths in a shell or PowerShell.
+Download the versioned installer ZIP (named like `mk8dx-8p-ctgp-v0.1.2.zip`) from the [latest GitHub release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest) and extract it. It includes the prebuilt picker module, both patches and the pinned upstream eight-player release, so building needs no downloads. Run this from the extracted folder with your own paths in a shell or PowerShell.
 
 ```sh
 python -m ctgp_install build --base "inputs/Mario Kart 8 Deluxe.nsp" --update "inputs/Mario Kart 8 Deluxe 4.0.1.nsp" --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/switch"
@@ -52,13 +52,9 @@ An interrupted card copy can leave `.mk8dx-8p-ctgp-installing` at the SD root. W
 
 ## Cutting a release
 
-Push a version tag (`git tag v0.1.3 && git push origin v0.1.3`) or run the
-Release workflow manually from the Actions tab with the version tag. The
-workflow runs the tests, builds the release assets (downloading the pinned
-upstream ZIP and verifying its SHA-256 before bundling it), and publishes
-the GitHub release. Put custom notes in `.github/release-notes/<tag>.md`;
-without that file GitHub generates notes from the commits since the last
-release.
+On each push to `main`, the [Release workflow](https://github.com/4evry1/mk8dx-8p-ctgp/actions/workflows/release.yml) compares the installer and picker with the latest published release. If either changed, it runs the installer and picker tests, builds the archives, verifies their checksums and publishes the next patch version. Documentation and test changes alone skip publication.
+
+To choose a version yourself, run **Actions → Release → Run workflow** on `main` and enter a new tag such as `v0.2.0`, or push that tag on a commit from `main`. Leave the manual tag field blank to retry the automatic check. To supply release notes, include `.github/release-notes/<tag>.md` in the commit being released. Otherwise GitHub generates the notes.
 
 ## Verification and credits
 
