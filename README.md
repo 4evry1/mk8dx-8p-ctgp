@@ -4,15 +4,15 @@ Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original N
 
 ## Make SD files for an installed game
 
-You need an original Switch running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), Mario Kart 8 Deluxe **Ver. 4.0.1**, and your own [CTGP Deluxe 1.1.1 ZIP or MSP](https://www.ctgpdx.com/download). The official CTGP package targets 3.0.3. This tool selects the courses, artwork, and music for the 4.0.1 overlay. Keep your generated SD ZIP for personal use.
+Starting with **v0.1.3**, you can make a ready-to-copy SD ZIP for an original Switch already running Atmosphère with Mario Kart 8 Deluxe **Ver. 4.0.1**. Game dumps and console keys are unnecessary. Use your own **CTGP Deluxe 1.1.1 ZIP or MSP** as input. The standalone CTGP package targets 3.0.3, and this tool prepares the overlay for 4.0.1. Keep the generated SD ZIP for personal use. [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) · [CTGP Deluxe download](https://www.ctgpdx.com/download)
 
-1. On the Switch HOME Menu, highlight Mario Kart, press **+**, and check that it shows **Ver. 4.0.1**. Close the game.
-2. On your computer, download the versioned **installer ZIP** from the [latest release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest) and extract it. You need Python 3.11 or newer, about 10 GiB of free working space on the computer, and 6 GiB free on the SD card.
-3. Open **Make SD ZIP.py** with Python. Confirm the game version, select the CTGP archive, and choose a folder on your computer. When verification finishes, open the new **MK8DX-4.0.1-SD** folder and extract **MK8DX-4.0.1-SD.zip** on your computer.
-4. Back up your saves. Move any existing Mario Kart overlay at the [three destination paths](#verify-or-roll-back) and any other patches for build ID `158C0C7399AABD7BF83795C2EF3484C7` off the card first. Copy the extracted title and the two patch folders into their matching locations under the SD card’s existing `atmosphere` folder. With DBI MTP, open **1: SD Card**. With an SD reader, eject the card after the copy completes.
-5. Boot Atmosphère and open Mario Kart. Select **Multiplayer → 8P → Grand Prix** or **VS Race**. Eight compatible controllers are needed for full split screen. Your installed Booster Course Pass DLC supplies the retail DLC cups.
+1. **Check the installed game.** On the Switch HOME Menu, highlight Mario Kart, press **+**, and confirm **Ver. 4.0.1**. Close the game.
+2. **Download and extract the installer ZIP** (for example, `mk8dx-8p-ctgp-v0.1.3.zip`). You need Python 3.11 or newer, about 10 GiB of free working space on the computer, and 6 GiB free on the SD card. [Latest release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest)
+3. **Open `Make SD ZIP.py` with Python.** Confirm the version, select the CTGP archive, and choose an output folder on your computer. When the build finishes, open the new `MK8DX-4.0.1-SD` folder and extract `MK8DX-4.0.1-SD.zip` on your computer. It contains an `atmosphere` folder ready to copy.
+4. **Back up and copy.** Back up your saves. Move any existing Mario Kart overlay at the three destination paths and any other patches for build ID `158C0C7399AABD7BF83795C2EF3484C7` off the card first. Copy the title folder, the graphics patch folder, and then the picker patch folder to their matching paths on the SD card. In DBI, choose **Run MTP responder → 1: SD Card** and end the MTP session after the copy. If you use an SD card reader, safely eject the card. [Destination paths](#verify-or-roll-back)
+5. **Launch Mario Kart in Atmosphère.** Select **Multiplayer → 8P → Grand Prix** or **VS Race**. Eight compatible controllers are needed for full split screen. Your installed Booster Course Pass DLC supplies the retail DLC cups.
 
-The command-line equivalent works without the Tk file chooser. Run it from the extracted installer folder, using a new output directory. Both methods build and check the same SD ZIP offline. The version is the one you checked on your Switch.
+The desktop launcher uses Tk. For the command-line equivalent, run this from the extracted installer folder with the version you checked on your Switch and a new output directory. Both methods build and verify the same SD ZIP offline.
 
 ```sh
 python -m ctgp_install sd-zip --installed-version 4.0.1 --ctgp "inputs/CTGPDX v1.1.1.zip" --output "out/sd-files"
@@ -67,6 +67,7 @@ To choose a version yourself, run **Actions → Release → Run workflow** on `m
 
 ## Verification and credits
 
+- The v0.1.3 SD ZIP built from a CTGP 1.1.1 MSP matched all 1,078 files from the dump-verified v0.1.2 overlay byte for byte. Players already using the v0.1.2 overlay can keep playing without reinstalling.
 - The bundle produced from the tested 4.0.1 NSPs and CTGP 1.1.1 MSP matches 1,076 files from the existing setup. The rebuilt picker preserves stock cup states and removes diagnostic writes. In Eden, it displayed the retail, Booster Course Pass and Boo Cup cards and loaded Omatsuri Circuit with eight virtual controllers. The original implementation reached that race’s final lap in Eden, and the Switch installation and race music were checked on hardware. An eight-physical-controller race is still pending for this bundle; community testing of the v0.2.0-based bundle (see PR #2) ran eight-player mode on real Switch hardware successfully.
 - Run `python -m unittest discover -s tests -v` to check archive handling, overlay selection, and SD copy and conflict behavior.
 - Eight-player split screen is Lorenzo Morelli’s [mk8dx-8p](https://github.com/LorenzoMorelli/mk8dx-8p), licensed GPL-2.0 (see `LICENSE-mk8dx-8p.txt`). Release archives bundle the unmodified upstream v0.3.0 ZIP, verified against its pinned SHA-256, so installs do not depend on the upstream asset staying available. Course, preview and soundtrack credits are listed by the [CTGP Deluxe team](https://www.ctgpdx.com/credits), whose archive is for [personal use](https://www.ctgpdx.com/disclaimer).
