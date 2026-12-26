@@ -7,7 +7,7 @@ Build an Atmosphère overlay for **Mario Kart 8 Deluxe 4.0.1** on the original N
 Starting with **v0.1.3**, you can make a ready-to-copy SD ZIP for an original Switch already running Atmosphère with Mario Kart 8 Deluxe **Ver. 4.0.1**. Game dumps and console keys are unnecessary. Use your own **CTGP Deluxe 1.1.1 ZIP or MSP** as input. The standalone CTGP package targets 3.0.3, and this tool prepares the overlay for 4.0.1. Keep the generated SD ZIP for personal use. [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) · [CTGP Deluxe download](https://www.ctgpdx.com/download)
 
 1. **Check the installed game.** On the Switch HOME Menu, highlight Mario Kart, press **+**, and confirm **Ver. 4.0.1**. Close the game.
-2. **Download and extract the installer ZIP** (for example, `mk8dx-8p-ctgp-v0.1.3.zip`). You need Python 3.11 or newer, about 10 GiB of free working space on the computer, and 6 GiB free on the SD card. [Latest release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest)
+2. **Download and extract the installer ZIP** (for example, `mk8dx-8p-ctgp-v0.1.7.zip`). You need Python 3.11 or newer, about 10 GiB of free working space on the computer, and 6 GiB free on the SD card. [Latest release](https://github.com/4evry1/mk8dx-8p-ctgp/releases/latest)
 3. **Open `Make SD ZIP.py` with Python.** Confirm the version, select the CTGP archive, and choose an output folder on your computer. When the build finishes, open the new `MK8DX-4.0.1-SD` folder and extract `MK8DX-4.0.1-SD.zip` on your computer. It contains an `atmosphere` folder ready to copy.
 4. **Back up and copy.** Back up your saves. Move any existing Mario Kart overlay at the three destination paths and any other patches for build ID `158C0C7399AABD7BF83795C2EF3484C7` off the card first. Copy the title folder, the graphics patch folder, and then the picker patch folder to their matching paths on the SD card. In DBI, choose **Run MTP responder → 1: SD Card** and end the MTP session after the copy. If you use an SD card reader, safely eject the card. [Destination paths](#verify-or-roll-back)
 5. **Launch Mario Kart in Atmosphère.** Select **Multiplayer → 8P → Grand Prix** or **VS Race**. Eight compatible controllers are needed for full split screen. Your installed Booster Course Pass DLC supplies the retail DLC cups.
@@ -20,7 +20,22 @@ In **VS Race → Courses**, pick how you want to race.
 
 The pool has up to 160 tracks. The game's Race Count options are unchanged, with a maximum of 96 races per series when available.
 
-**Upgrading for the lap signs** — Rebuild the SD files with this installer and your original CTGP Deluxe 1.1.1 archive. The two- and five-lap tracks use CTGP’s Lakitu model at `romfs/RaceCommon/JugemObj/JugemObj.bfres`. Updating only the picker IPS and `subsdk1` leaves the extra signs missing. The race lengths are unchanged.
+**Upgrading for Smart Steering** — Run the v0.1.7 installer with your original CTGP Deluxe 1.1.1 archive. The installer checks the original files before changing the steering data locally. The patches ZIP alone cannot update the courses.
+
+If you already have v0.1.6, close the game, back up your files and copy just `course_muunt.byaml` from the generated SD ZIP into the corresponding folder under `atmosphere/contents/0100152000022000/romfs/Course/` for each of these eight courses.
+
+| Folder | Course |
+| --- | --- |
+| `CT_07` | Whale Lagoon |
+| `CT_0A` | 3DS Mario Circuit |
+| `CT_1A` | Cavi Cape Cliffside |
+| `CT_1D` | RMX Choco Island 1 |
+| `CT_1E` | Boshi's Skatepark |
+| `CT_34` | GPDX Kingdom Way |
+| `CT_36` | Wii Bowser's Castle |
+| `CT_3E` | DS Delfino Square |
+
+For v0.1.5 or earlier, follow the full installation steps above. The two- and five-lap tracks also use CTGP’s Lakitu model at `romfs/RaceCommon/JugemObj/JugemObj.bfres` together with the matching picker IPS and `subsdk1`. The race lengths are unchanged.
 
 The desktop launcher uses Tk. For the command-line equivalent, run this from the extracted installer folder with the version you checked on your Switch and a new output directory. Both methods build and verify the same SD ZIP offline.
 

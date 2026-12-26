@@ -11,11 +11,13 @@ import struct
 import zipfile
 
 from .assets import LAKITU_MODEL, LAKITU_SHA256, LAKITU_SIZE, select_assets, STREAM_PREFIX
+from .course_byaml import STEERING_FILES, repair_course
 from .layout import asset_path
 from .navigation_assets import install_arrow
 
 
 CHUNK_SIZE = 1024 * 1024
+STEERING_FILE_LIMIT = 1024 * 1024
 ENTRY_LIMIT = 16384
 METADATA_LIMIT = 4 * CHUNK_SIZE
 NO_ENTRY = 0xFFFFFFFF
@@ -219,6 +221,12 @@ def extract_assets(archive, romfs):
         with path.open('xb') as output:
             if target == LAKITU_MODEL:
                 output.write(model)
+            elif target in STEERING_FILES:
+                if archive.size(source) > STEERING_FILE_LIMIT:
+                    raise ValueError(f'Oversized CTGP course data {target}')
+                course = BytesIO()
+                archive.copy(source, course)
+                output.write(repair_course(STEERING_FILES[target], course.getvalue()))
             else:
                 archive.copy(source, output)
         if target.startswith(STREAM_PREFIX):
