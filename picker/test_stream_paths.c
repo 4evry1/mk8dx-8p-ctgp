@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "random_series.h"  // The draw must work without the game's course layout.
+#include "vs_series.h"  // Series order must work without the game's course layout.
 #include "mod.c"
 
 char __module_start[1];
@@ -62,7 +62,7 @@ static void test_vs_random(void) {
             int seen[160] = {0};
             int races = run % 2 ? 4 : 96;
             memset(output, 0xFF, sizeof output);
-            assert(draw_vs_series(&random_series, output, races, courses, eligible, count, test_draw, &seed));
+            assert(draw_vs_series(&vs_series, output, races, courses, eligible, count, test_draw, &seed));
             select_series(RET_VS_RANDOM, -1);
             for (int i = 0; i < races; i++) {
                 if (i) advance_vs_race(i);
@@ -95,14 +95,14 @@ static void test_vs_random(void) {
     // The game can return noncontiguous DLC records in a different order.
     const struct CourseInfo *sparse[] = {&courses[85], &courses[7], &courses[60]};
     int sparse_index = 0;
-    assert(draw_vs_series(&random_series, output, 3, courses, sparse, 3, sparse_draw, &sparse_index));
+    assert(draw_vs_series(&vs_series, output, 3, courses, sparse, 3, sparse_draw, &sparse_index));
     for (int i = 0; i < 3; i++) {
-        assert(random_series.courses[i] == -1);
+        assert(vs_series.courses[i] == -1);
         assert(!memcmp(&output[i], sparse[i], sizeof output[i]));
     }
     // Three different courses can all use the same Mushroom Cup host.
     int index = 0;
-    assert(draw_vs_series(&random_series, output, 3, courses, eligible, 48, same_host_draw, &index));
+    assert(draw_vs_series(&vs_series, output, 3, courses, eligible, 48, same_host_draw, &index));
     // Reusing an ID on consecutive races makes 4.0.1 keep the old scenery.
     assert(output[0].course_id != output[1].course_id);
     assert(output[1].course_id != output[2].course_id);
@@ -131,14 +131,86 @@ static void test_vs_random(void) {
     select_series(RET_VS_RANDOM, CUSTOM_BASE);
     assert(race_routes().cup == -1);
     u32 seed = 1;
-    assert(!draw_vs_series(&random_series, output, 97, courses, eligible, 96, test_draw, &seed));
-    assert(!draw_vs_series(&random_series, output, 0, courses, eligible, 48, test_draw, &seed));
-    assert(!draw_vs_series(&random_series, output, 4, courses, eligible, 97, test_draw, &seed));
+    assert(!draw_vs_series(&vs_series, output, 97, courses, eligible, 96, test_draw, &seed));
+    assert(!draw_vs_series(&vs_series, output, 0, courses, eligible, 48, test_draw, &seed));
+    assert(!draw_vs_series(&vs_series, output, 4, courses, eligible, 97, test_draw, &seed));
     puts("Passed VS Random eligibility, unique draws, race transitions and reset checks.");
+}
+
+static void test_vs_ordered(void) {
+    struct CourseInfo courses[96], output[96];
+    const struct CourseInfo *eligible[96];
+    for (int i = 0; i < 96; i++) {
+        courses[i] = (struct CourseInfo){i, 100 + i, 200 + i, i >= 48, {0}};
+        // Partial DLC starts with the last six cups. Never infer IDs from positions.
+        eligible[i] = &courses[i < 48 ? i : 48 + (i - 48 + 24) % 48];
+    }
+    for (int count = 48; count <= 96; count += 24) {
+        for (int start = 0; start < count + 64; start++) {
+            int custom = start - count;
+            int cup = custom < 0 ? 0 : CUSTOM_BASE + custom / 4;
+            int slot = custom < 0 ? start % 4 : custom % 4;
+            int id = custom < 0 ? eligible[start]->course_id : courses[slot].course_id;
+            select_series(RET_VS_PICK, cup);
+            assert(start_ordered_series(output, 96, courses, eligible, count,
+                                        (struct VsSelection){cup, slot, id}));
+            for (int i = 0; i < 96; i++) {
+                if (i) advance_vs_race(i);
+                select_series(RET_NEXT_RACE, -1);
+                struct RaceRoutes routes = race_routes();
+                int pos = (start + i) % (count + 64);
+                if (i) assert(output[i - 1].course_id != output[i].course_id);
+                if (pos < count) {
+                    assert(!memcmp(&output[i], eligible[pos], sizeof output[i]));
+                    assert(routes.cup == -1);
+                    if (output[i].course_id < 4)
+                        assert(routes.courses[output[i].course_id] == -1);
+                } else {
+                    int track = pos - count;
+                    assert(routes.cup == track / 4);
+                    assert(!memcmp(&output[i], &courses[track % 4], sizeof output[i]));
+                    assert(routes.courses[track % 4] == track);
+                }
+                if (i < 95 && pos + 1 >= count && pos + 1 < count + 64)
+                    assert(routes.courses[(pos + 1 - count) % 4] == pos + 1 - count);
+            }
+        }
+    }
+
+    // Mystic Tangle -> Snow Panic must change the cup, files and music.
+    struct VsSelection last = {CUSTOM_BASE, 3, 3};
+    assert(start_ordered_series(output, 4, courses, eligible, 48, last));
+    assert(output[4].course_id == -1 && output[95].course_id == -1);
+    char path[128];
+    assert(redirect("Course/Gu_DossunIseki", path, sizeof path, race_routes()));
+    assert(!strcmp(path, "Course/CT_03"));
+    advance_vs_race(1);
+    assert(race_routes().cup == 1);
+    assert(redirect("Course/Gu_FirstCircuit", path, sizeof path, race_routes()));
+    assert(!strcmp(path, "Course/CT_04"));
+    assert(stream_path("Audio/Resource/Stream/pBGM_WU_FIRST_CIRCUIT_F.bfstm",
+                       path, sizeof path, race_routes()));
+    assert(strstr(path, MUSIC_STEMS[4]));
+    select_series(RET_VS_PICK, 0);
+    advance_vs_race(2);
+    assert(race_routes().cup == -1);
+    assert(!start_ordered_series(output, 4, courses, eligible, 48, (struct VsSelection){0, 0, 85}));
+    assert(!start_ordered_series(output, 4, courses, eligible, 48, (struct VsSelection){CUSTOM_BASE, 4, 0}));
+    assert(!start_ordered_series(output, 4, courses, eligible, 48, (struct VsSelection){CUSTOM_BASE + 16, 0, 0}));
+    assert(!start_ordered_series(output, 4, courses, eligible, 0, last));
+    assert(!start_ordered_series(output, 4, courses, eligible, 97, last));
+    assert(!start_ordered_series(output, 97, courses, eligible, 96, last));
+    // Keep the manual pick live until the replacement or stock fallback is committed.
+    select_series(RET_VS_PICK, CUSTOM_BASE);
+    assert(!start_ordered_series(output, 0, courses, eligible, 96, last));
+    assert(race_routes().cup == 0 && race_routes().courses[3] == 3);
+    select_series(RET_VS_PICK, 0);
+    puts("Passed In Order starts, partial DLC, transitions, wraparound and reset checks.");
 }
 
 int main(int argc, char **argv) {
     test_vs_random();
+    test_vs_ordered();
     if (argc == 3) {
         unsigned char stock[0x4000], expected[0x4000];
         FILE *input = fopen(argv[1], "rb"), *output = fopen(argv[2], "rb");

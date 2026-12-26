@@ -1,5 +1,5 @@
-#ifndef RANDOM_SERIES_H
-#define RANDOM_SERIES_H
+#ifndef VS_SERIES_H
+#define VS_SERIES_H
 
 // A series has at most 96 races, even when more courses are eligible.
 enum { MAX_RACES = 96, CUSTOM_COURSES = 64 };
@@ -7,11 +7,28 @@ typedef unsigned int (*RandomWord)(void *);
 
 typedef unsigned char CoursePool[MAX_RACES + CUSTOM_COURSES];
 
-static inline int init_pool(CoursePool pool, int eligible, int races) {
+static inline int pool_size(int eligible, int races) {
     if (eligible < 1 || eligible > MAX_RACES || races < 1 || races > MAX_RACES ||
         races > eligible + CUSTOM_COURSES)
         return 0;
-    int remaining = eligible + CUSTOM_COURSES;
+    return eligible + CUSTOM_COURSES;
+}
+
+// Keep the game's unlocked order, then all CTGP courses in picker order.
+static inline int ordered_courses(CoursePool order, int eligible, int races, int first) {
+    int total = pool_size(eligible, races);
+    if (first < 0 || first >= total)
+        return 0;
+    for (int i = 0; i < races; i++) {
+        order[i] = first;
+        if (++first == total)
+            first = 0;
+    }
+    return 1;
+}
+
+static inline int init_pool(CoursePool pool, int eligible, int races) {
+    int remaining = pool_size(eligible, races);
     for (int i = 0; i < remaining; i++)
         pool[i] = i;
     return remaining;

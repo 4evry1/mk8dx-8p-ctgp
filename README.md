@@ -12,7 +12,13 @@ Starting with **v0.1.3**, you can make a ready-to-copy SD ZIP for an original Sw
 4. **Back up and copy.** Back up your saves. Move any existing Mario Kart overlay at the three destination paths and any other patches for build ID `158C0C7399AABD7BF83795C2EF3484C7` off the card first. Copy the title folder, the graphics patch folder, and then the picker patch folder to their matching paths on the SD card. In DBI, choose **Run MTP responder → 1: SD Card** and end the MTP session after the copy. If you use an SD card reader, safely eject the card. [Destination paths](#verify-or-roll-back)
 5. **Launch Mario Kart in Atmosphère.** Select **Multiplayer → 8P → Grand Prix** or **VS Race**. Eight compatible controllers are needed for full split screen. Your installed Booster Course Pass DLC supplies the retail DLC cups.
 
-In **VS Race → Courses → Random**, all 64 CTGP courses join the base game courses and any unlocked Booster Course Pass courses. Each course has the same chance of being drawn and can appear only once per series. A short series can still be all retail. Use **Choose** to pick a specific CTGP course.
+In **VS Race → Courses**, pick how you want to race.
+
+- **In Order** starts on the track you pick, even halfway through a cup. It follows the base game and unlocked Booster Course Pass courses in their usual order, then all 64 CTGP tracks from Boo Cup through Coin Cup, then wraps to Mario Kart Stadium. To start with CTGP, pick Omatsuri Circuit in Boo Cup.
+- **Random** draws from the same pool without repeats. A short series can still be all retail.
+- **Choose** lets you pick each track individually.
+
+The pool has up to 160 tracks. The game's Race Count options are unchanged, with a maximum of 96 races per series when available.
 
 The desktop launcher uses Tk. For the command-line equivalent, run this from the extracted installer folder with the version you checked on your Switch and a new output directory. Both methods build and verify the same SD ZIP offline.
 

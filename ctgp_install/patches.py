@@ -35,6 +35,7 @@ MAIN_PATCHES = [
     (0x8ADB88, 'b', 'shim_getmsg'),  # message lookup entry: CTGP cup and course names during a CTGP series
     (0x495540, 'bl', 'shim_trophy'),  # changeCup_: no trophy lookup for CTGP cups
     (0x41FE64, 'b', 'shim_setnext_entry'),  # ui::SetNextCourse entry: decide whether the next race is a CTGP course
+    (0x4FC960, 'bl', 'build_vs_ordered'),  # local VS In Order, after the starting course is picked
     (0x4FCB10, 'bl', 'build_vs_random'),  # local VS Random only, leave battle and other builders alone
     (0x53A0CC, 'bl', 'shim_advance_vs_race'),  # commit the new race index, never on lookahead
     (0x53A4B0, 'bl', 'shim_advance_vs_race'),

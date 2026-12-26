@@ -25,7 +25,7 @@ static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
 
 #include "names.inc"   /* CUP_NAMES[16], COURSE_NAMES[64]: UTF-16, generated */
 #include "navigation.h"
-#include "random_series.h"
+#include "vs_series.h"
 
 // ---- addresses in main (4.0.1, build 158C0C73...) ----
 #define FN_SETCUP        0x43BB68  /* Control_CupButton::setCup(ECup const&, DLCState const&) */
@@ -49,7 +49,7 @@ static const u8 RETAIL_CUP[2][6] = { {0, 1, 2, 3, 8, 10}, {4, 5, 6, 7, 9, 11} };
 struct CourseInfo { int course_id; int prefix_msg; int name_msg; u8 is_dlc; u8 pad[3]; };
 _Static_assert(CUSTOM_CUPS * 4 == CUSTOM_COURSES, "VS pool must include every CTGP course");
 
-struct RandomSeries {
+struct VsSeries {
     int count;
     signed char courses[MAX_RACES];  // -1 for an unmodified retail course
     signed char slots[MAX_RACES];
@@ -57,7 +57,7 @@ struct RandomSeries {
 
 // ---- state ----
 int g_column;            // leftmost visible column, 0..13
-static struct RandomSeries random_series;  // UI thread only
+static struct VsSeries vs_series;  // UI thread only
 void *g_preview_tex[64]; // CTGP course preview pictures, loaded at boot
 int g_title_cup;         // cup changeCup_ is currently filling in
 int g_course_slot;      // which of the 4 course buttons changeCup_ is filling
@@ -331,7 +331,7 @@ void grid_setcup(void *button, int *cup, int *state, void *page, long index) {
 const void *title_text(u32 message_id, int *cup) {
     g_course_slot = 0;
     g_title_cup = *cup;
-    random_series.count = 0;
+    vs_series.count = 0;
     set_series_cup(-1);  // back on a course page: no series is running
     if (*cup >= CUSTOM_BASE && *cup < CUSTOM_BASE + CUSTOM_CUPS)
         return CUP_NAMES[*cup - CUSTOM_BASE];
@@ -423,21 +423,34 @@ static char *common_info(void) {
     return heap ? *(char **)((char *)heap + 0x30) : 0;
 }
 
-// Same unlocked-course query and RNG stream as the 4.0.1 random builder.
+// Both local VS builders use the same unlocked-course query in 4.0.1.
+#define FN_VS_ORDERED   0x3FB134
 #define FN_VS_COLLECT   0x3FB2B4
 #define FN_VS_RANDOM    0x3FBCF4
 #define FN_RANDOM_WORD  0x61E840
 #define GOT_RANDOM_MGR  0x1306E70
 #define VS_RNG_OFFSET   0x78  /* stream 1 at 0x68 + 1 * 0x10 */
+#define SELECTED_CUP    0x2084
+#define SELECTED_COURSE 0x2088
 
 struct CourseList {
     int count, capacity;
     const struct CourseInfo **entries;
 };
 
+struct VsSelection { int cup, slot, course_id; };
+
+static int collect_retail(const struct CourseInfo *hosts, const struct CourseInfo **retail,
+                          void *filter) {
+    struct CourseList list = {0, MAX_RACES, retail};
+    MAIN_FN(void, FN_VS_COLLECT, const struct CourseInfo *, struct CourseList *, int, void *)
+        (hosts, &list, 0, filter);
+    return list.count;
+}
+
 // 4.0.1 reuses scenery when the course ID stays the same. Reserve the
 // preceding host and the next retail ID without changing the random draw.
-static void assign_hosts(struct RandomSeries *series, struct CourseInfo *out,
+static void assign_hosts(struct VsSeries *series, struct CourseInfo *out,
                          const struct CourseInfo *hosts) {
     for (int i = 0; i < series->count; i++) {
         int custom = series->courses[i];
@@ -456,16 +469,11 @@ static void assign_hosts(struct RandomSeries *series, struct CourseInfo *out,
     }
 }
 
-static int draw_vs_series(struct RandomSeries *series, struct CourseInfo *out, int races,
+static void map_vs_series(struct VsSeries *series, struct CourseInfo *out, int races,
                           const struct CourseInfo *hosts, const struct CourseInfo *const *retail,
-                          int eligible, RandomWord draw, void *rng) {
-    series->count = 0;
-    CoursePool pool;
-    int remaining = init_pool(pool, eligible, races);
-    if (!remaining)
-        return 0;
+                          int eligible, const CoursePool order) {
     for (int i = 0; i < races; i++) {
-        int course = take_course(pool, &remaining, draw(rng));
+        int course = order[i];
         if (course < eligible) {
             out[i] = *retail[course];
             series->courses[i] = -1;
@@ -475,56 +483,115 @@ static int draw_vs_series(struct RandomSeries *series, struct CourseInfo *out, i
     }
     series->count = races;
     assign_hosts(series, out, hosts);
+    for (int i = races; i < MAX_RACES; i++)
+        out[i] = (struct CourseInfo){-1, -1, -1, 0, {0}};
+}
+
+static int draw_vs_series(struct VsSeries *series, struct CourseInfo *out, int races,
+                          const struct CourseInfo *hosts, const struct CourseInfo *const *retail,
+                          int eligible, RandomWord draw, void *rng) {
+    series->count = 0;
+    CoursePool pool, order;
+    int remaining = init_pool(pool, eligible, races);
+    if (!remaining)
+        return 0;
+    for (int i = 0; i < races; i++)
+        order[i] = take_course(pool, &remaining, draw(rng));
+    map_vs_series(series, out, races, hosts, retail, eligible, order);
     return 1;
 }
 
 void build_vs_random(const struct CourseInfo *hosts, struct CourseInfo *out, int races) {
     const struct CourseInfo *retail[MAX_RACES];
-    struct CourseList list = {0, MAX_RACES, retail};
-    MAIN_FN(void, FN_VS_COLLECT, const struct CourseInfo *, struct CourseList *, int, void *)
-        (hosts, &list, 0, 0);
+    int eligible = collect_retail(hosts, retail, 0);
     char *manager = **(char ***)(main_base() + GOT_RANDOM_MGR);
-    if (!draw_vs_series(&random_series, out, races, hosts, retail, list.count,
+    if (!draw_vs_series(&vs_series, out, races, hosts, retail, eligible,
                         MAIN_FN(u32, FN_RANDOM_WORD, void *), manager + VS_RNG_OFFSET)) {
         MAIN_FN(int, FN_VS_RANDOM, const struct CourseInfo *, struct CourseInfo *, int, int, void *, void *)
             (hosts, out, races, 1, 0, 0);
-        return;
     }
-    for (int i = races; i < MAX_RACES; i++)
-        out[i] = (struct CourseInfo){-1, -1, -1, 0, {0}};
 }
 
 void advance_vs_race(int index) {
-    if (!random_series.count)
+    if (!vs_series.count)
         return;
     struct RaceRoutes routes = cup_routes(-1);
-    if ((u32)index < (u32)random_series.count) {
-        int current = random_series.courses[index];
+    if ((u32)index < (u32)vs_series.count) {
+        int current = vs_series.courses[index];
         routes.cup = current < 0 ? -1 : current / 4;
         // The game can request the next course before it advances the index.
         // Adjacent races have distinct IDs, so both routes can coexist.
-        for (int i = index; i < random_series.count && i <= index + 1; i++)
-            if (random_series.courses[i] >= 0)
-                routes.courses[(int)random_series.slots[i]] = random_series.courses[i];
+        for (int i = index; i < vs_series.count && i <= index + 1; i++)
+            if (vs_series.courses[i] >= 0)
+                routes.courses[(int)vs_series.slots[i]] = vs_series.courses[i];
     }
     publish_routes(routes);
+}
+
+// The stock builder receives the host cup. Only the picker still knows which
+// CTGP cup the player chose. Retail positions must come from the unlocked list.
+static int selected_index(struct VsSelection selection, const struct CourseInfo *const *retail,
+                          int eligible) {
+    if (selection.cup >= CUSTOM_BASE) {
+        int cup = selection.cup - CUSTOM_BASE;
+        if (cup >= CUSTOM_CUPS || (u32)selection.slot >= 4)
+            return -1;
+        return eligible + cup * 4 + selection.slot;
+    }
+    for (int i = 0; i < eligible; i++)
+        if (retail[i]->course_id == selection.course_id)
+            return i;
+    return -1;
+}
+
+static int start_ordered_series(struct CourseInfo *out, int races, const struct CourseInfo *hosts,
+                                const struct CourseInfo *const *retail, int eligible,
+                                struct VsSelection selection) {
+    if (!pool_size(eligible, races))
+        return 0;
+    CoursePool order;
+    int first = selected_index(selection, retail, eligible);
+    if (!ordered_courses(order, eligible, races, first))
+        return 0;
+    map_vs_series(&vs_series, out, races, hosts, retail, eligible, order);
+    // In Order has already called SetNextCourse for the pick, unlike Random.
+    advance_vs_race(0);
+    return 1;
+}
+
+int build_vs_ordered(const struct CourseInfo *hosts, struct CourseInfo *out, const int *cup,
+                     int slot, int races, void *filter) {
+    const struct CourseInfo *retail[MAX_RACES];
+    int eligible = collect_retail(hosts, retail, filter);
+    const char *common = (const char *)hosts;
+    struct VsSelection selection = {
+        *(const int *)(common + SELECTED_CUP), slot, *(const int *)(common + SELECTED_COURSE)
+    };
+    if (start_ordered_series(out, races, hosts, retail, eligible, selection))
+        return races;
+    // Keep the manual pick visible to asynchronous file opens until we know
+    // whether we can publish the complete series or must fall back to stock.
+    vs_series.count = 0;
+    set_series_cup(-1);
+    return MAIN_FN(int, FN_VS_ORDERED, const struct CourseInfo *, struct CourseInfo *,
+                   const int *, int, int, void *)(hosts, out, cup, slot, races, filter);
 }
 
 static void select_series(u64 caller, int cup) {
     if (caller == RET_NEXT_RACE)
         return;
-    if (caller == RET_VS_RANDOM && random_series.count) {
+    if (caller == RET_VS_RANDOM && vs_series.count) {
         advance_vs_race(0);
         return;
     }
-    random_series.count = 0;
+    vs_series.count = 0;
     int picked = caller == RET_VS_PICK || caller == RET_GP_START || caller == RET_TT_START;
     set_series_cup(picked && cup >= CUSTOM_BASE && cup < CUSTOM_BASE + CUSTOM_CUPS ? cup - CUSTOM_BASE : -1);
 }
 
 void setnext_entry(struct CourseInfo *info, u64 return_address) {
     char *common = common_info();
-    select_series(return_address - main_base(), common ? *(int *)(common + 0x2084) : -1);
+    select_series(return_address - main_base(), common ? *(int *)(common + SELECTED_CUP) : -1);
 }
 
 // The trophy icon on the Grand Prix page reads save data indexed by cup.

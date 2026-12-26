@@ -9,7 +9,7 @@ from .layout import BUILD_ID
 
 
 ARCHIVE_NAME = 'mk8dx-8p-ctgp-patches.zip'
-ARCHIVE_SHA256 = 'e4557330176c21d1564811ef8cdfb2b038f2fee4d2c1bf2b96dc2c6e09ccae2b'
+ARCHIVE_SHA256 = 'e3409c84f72a7bb30ae4e85a43ba22f02806221229dc16553545c34a6658ac20'
 MAX_ARCHIVE_SIZE = 256 * 1024
 PATCH_NAMES = ('subsdk1', f'picker/{BUILD_ID}.ips', f'graphics/{BUILD_ID}.ips')
 BUNDLED_ARCHIVE = Path(__file__).resolve().parents[1] / ARCHIVE_NAME
