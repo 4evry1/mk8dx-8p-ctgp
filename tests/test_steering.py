@@ -3,7 +3,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from ctgp_install.steering import repair_links
+from ctgp_install.steering import repair_links, steering_width_sources
 from ctgp_install import course_byaml
 from ctgp_install.course_byaml import repair_course
 
@@ -41,6 +41,17 @@ def two_point_course():
 
 
 class SteeringTests(unittest.TestCase):
+    def test_bowser_narrows_only_lava_banks_and_finish_approach(self):
+        widths = steering_width_sources(0x36)
+        self.assertEqual(len(widths), 18)
+        self.assertEqual(widths[1, 99], (1, 37))
+        self.assertEqual(widths[1, 105], (1, 37))
+        self.assertEqual(widths[4, 4], (1, 37))
+        self.assertEqual(widths[1, 92], (1, 91))
+        self.assertEqual(widths[1, 97], (1, 91))
+        self.assertNotIn((1, 98), widths)
+        self.assertEqual(steering_width_sources(0x1D), {})
+
     def test_writer_redirects_only_steering_and_keeps_shared_nodes(self):
         source, first, shared = two_point_course()
         with patch.dict(course_byaml._ORIGINALS, {7: sha256(source).hexdigest()}):

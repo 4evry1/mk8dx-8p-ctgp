@@ -10,6 +10,18 @@ _MERGES = {
 }
 
 
+def steering_width_sources(course):
+    """Carry the approach lane widths through two wide sections of Wii Bowser's Castle."""
+    if course != 0x36:
+        return {}
+    lava_entry, final_bend = (1, 37), (1, 91)
+    return {
+        **{(1, i): lava_entry for i in range(99, 106)},
+        **{(4, i): lava_entry for i in range(5)},
+        **{(1, i): final_bend for i in range(92, 98)},
+    }
+
+
 def _new_id(point, merged):
     lane, index = point
     # The only entire path removed is Choco's path 7.

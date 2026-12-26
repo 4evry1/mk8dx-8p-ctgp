@@ -3,7 +3,7 @@
 from hashlib import sha256
 import struct
 
-from .steering import repair_links
+from .steering import repair_links, steering_width_sources
 
 
 _ORIGINALS = {
@@ -59,6 +59,10 @@ class _Course:
         self.data.extend(bytes(-len(values) % 4))
         self.data.extend(struct.pack(f'<{len(values)}I', *values))
 
+    def copy_scale(self, target, source):
+        scale = self.word(self.field(source, 'Scale'))
+        struct.pack_into('<I', self.data, self.field(target, 'Scale'), scale)
+
     def read_link(self, node):
         return self.word(self.field(node, 'PathId')), self.word(self.field(node, 'PtId'))
 
@@ -77,6 +81,8 @@ def repair_course(course, data):
     paths = doc.array(doc.root, 'SteerAssistPath')
     lanes = [doc.array(path, 'PathPt') for path in paths]
     points = {(i, j): node for i, lane in enumerate(lanes) for j, node in enumerate(lane)}
+    for target, source in steering_width_sources(course).items():
+        doc.copy_scale(points[target], points[source])
     links = {
         index: tuple([doc.read_link(ref) for ref in doc.array(node, key)] for key in _DIRECTIONS)
         for index, node in points.items()
