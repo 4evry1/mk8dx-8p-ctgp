@@ -91,6 +91,19 @@ static struct RaceRoutes race_routes(void) {
     return routes;
 }
 
+// JugemObjLap_ftp in the verified CTGP 1.1.1 model. The first board is
+// shown on entering lap two. Three and seven laps use the stock code.
+int extra_lap_frame(u32 total, u32 board) {
+    enum { FRAME_22 = 2, FRAME_25 = 12 };
+    if (race_routes().cup < 0)
+        return -1;
+    if (total == 2 && board == 0)
+        return FRAME_22;
+    if (total == 5 && board < 4)
+        return FRAME_25 + (int)board;
+    return -1;
+}
+
 // 4.0.1 vtable address points stored by the Grand Prix and VS constructors.
 // Other Page_CourseBase subclasses keep the stock grid and controls.
 #define GP_PAGE_VTABLE 0x12711F8

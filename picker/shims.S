@@ -14,6 +14,7 @@
     .hidden shim_input
     .hidden shim_open
     .hidden shim_navigation_layout
+    .hidden shim_lap_board
     .hidden call_slot
 
 // Jump to main+off (x16/x17 are scratch).
@@ -112,6 +113,24 @@ shim_input:
     ldp     x2, x3, [sp, #0x10]
     ldp     x0, x1, [sp], #0xA0
     ret
+
+// 4.0.1 main+0x10FAEC replaces b.ne after cmp w8,#3. Seven laps
+// already took the stock branch. Keep the three-lap conversion intact.
+    .global shim_lap_board
+shim_lap_board:
+    b.ne    1f
+    MAIN_JUMP 0x10FAF0
+1:
+    stp     x2, x30, [sp, #-0x10]!  // preserve animation binding and LR
+    mov     w0, w8                  // race lap count
+    mov     w1, w9                  // board index, zero when entering lap two
+    bl      extra_lap_frame
+    ldp     x2, x30, [sp], #0x10
+    tbnz    w0, #31, 2f
+    scvtf   s1, w0
+    MAIN_JUMP 0x10FB00              // set the selected animation frame
+2:
+    MAIN_JUMP 0x10FB10              // stock fallback skips the frame update
 
 // main's PLT stub for nn::fs::OpenFile now branches here.
     .global shim_open

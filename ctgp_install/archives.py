@@ -3,13 +3,14 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
 from pathlib import PurePosixPath
 import os
 import stat
 import struct
 import zipfile
 
-from .assets import select_assets, STREAM_PREFIX
+from .assets import LAKITU_MODEL, LAKITU_SHA256, LAKITU_SIZE, select_assets, STREAM_PREFIX
 from .layout import asset_path
 from .navigation_assets import install_arrow
 
@@ -196,16 +197,30 @@ def hash_region(source, region):
     return digest.hexdigest()
 
 
+def read_lakitu_model(archive):
+    if archive.size(LAKITU_MODEL) != LAKITU_SIZE:
+        raise ValueError('Unexpected CTGP Lakitu model size')
+    model = BytesIO()
+    archive.copy(LAKITU_MODEL, model)
+    if sha256(model.getbuffer()).hexdigest() != LAKITU_SHA256:
+        raise ValueError('Expected the original CTGP Deluxe 1.1.1 Lakitu model')
+    return model.getvalue()
+
+
 def extract_assets(archive, romfs):
     mapping = select_assets(archive.files)
     sizes = [archive.size(source) for source in mapping.values()]
     if max(sizes) > 512 * 1024**2 or sum(sizes) > 6 * 1024**3:
         raise ValueError('CTGP payload is larger than expected')
+    model = read_lakitu_model(archive)
     for target, source in mapping.items():
         path = romfs / target
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('xb') as output:
-            archive.copy(source, output)
+            if target == LAKITU_MODEL:
+                output.write(model)
+            else:
+                archive.copy(source, output)
         if target.startswith(STREAM_PREFIX):
             with path.open('rb') as audio:
                 if audio.read(4) != b'FSTM':

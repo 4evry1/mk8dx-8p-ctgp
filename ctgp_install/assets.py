@@ -11,6 +11,10 @@ CUP_ICONS = (
     'IceFlower', 'PranksterComet', 'Coin',
 )
 STREAM_PREFIX = 'Audio/Resource/Stream/'
+LAKITU_MODEL = 'RaceCommon/JugemObj/JugemObj.bfres'
+# The picker indexes specific texture animation frames in CTGP Deluxe 1.1.1.
+LAKITU_SIZE = 7684736
+LAKITU_SHA256 = '8d49e83ad6bd7f69a807903d66016bf468f779c02774fc74163b13aa21e0c6d7'
 MENU_PREFIX = 'UI/cmn/menu/'
 COURSE_FOLDER = re.compile(r'CT_[0-3][0-9A-F]')
 COURSE_PREVIEW = re.compile(r'ym_CoursePict_CT_[0-3][0-9A-F]_00\^u\.bntx')
@@ -44,6 +48,8 @@ def resource_paths(names):
             # The stock course lighting prevents CT_20 from blowing out on 4.0.1.
             if parts[1] != 'CT_20' or parts[-1] not in {'course.bgenv', 'course_bglpbd.szs'}:
                 yield name, name
+        elif name == LAKITU_MODEL:
+            yield name, name
         elif name.startswith(MENU_PREFIX) and COURSE_PREVIEW.fullmatch(name.removeprefix(MENU_PREFIX)):
             yield name, name
         elif name.startswith(RACE_ICON_PREFIX):
@@ -74,9 +80,10 @@ def select_assets(names):
     }
     required.update(f'{MENU_PREFIX}ym_CoursePict_CT_{course:02X}_00^u.bntx' for course in range(64))
     required.update(f'{MENU_PREFIX}ym_CoursePict_CUP_{cup:02d}_00^u.bntx' for cup in range(16))
+    required.add(LAKITU_MODEL)
     missing = sorted((required | COURSE_STREAMS) - mapping.keys())
     streams = {path for path in mapping if path.startswith(STREAM_PREFIX)}
-    if missing or streams != COURSE_STREAMS or len(mapping) != 1072:
+    if missing or streams != COURSE_STREAMS or len(mapping) != 1073:
         first = f' First missing file: {missing[0]}.' if missing else ''
         raise ValueError(f'Expected the CTGP Deluxe 1.1.1 asset layout.{first}')
     return mapping

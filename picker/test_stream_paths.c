@@ -208,7 +208,30 @@ static void test_vs_ordered(void) {
     puts("Passed In Order starts, partial DLC, transitions, wraparound and reset checks.");
 }
 
+static void test_lakitu_board(void) {
+    set_series_cup(-1);
+    assert(extra_lap_frame(5, 0) == -1);
+    assert(extra_lap_frame(2, 0) == -1);
+    for (int cup = 0; cup < CUSTOM_CUPS; ++cup) {
+        set_series_cup(cup);
+        // JugemObjLap_ftp names the new five-lap patterns .25, .35, .45, .55.
+        assert(extra_lap_frame(2, 0) == 2);
+        assert(extra_lap_frame(2, 1) == -1);
+        for (unsigned index = 0; index < 4; ++index)
+            assert(extra_lap_frame(5, index) == (int)index + 12);
+        assert(extra_lap_frame(5, 4) == -1);
+        assert(extra_lap_frame(5, ~0u) == -1);
+        for (unsigned total = 0; total <= 8; ++total)
+            if (total != 2 && total != 5)
+                assert(extra_lap_frame(total, 0) == -1);
+    }
+    set_series_cup(-1);
+    assert(extra_lap_frame(5, 1) == -1);
+    puts("Passed CTGP two- and five-lap boards, bounds and retail fallback.");
+}
+
 int main(int argc, char **argv) {
+    test_lakitu_board();
     test_vs_random();
     test_vs_ordered();
     if (argc == 3) {

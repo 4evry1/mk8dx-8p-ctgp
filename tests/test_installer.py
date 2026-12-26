@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from ctgp_install.archives import Pfs, ZipRomFs
+from ctgp_install.archives import Pfs, ZipRomFs, read_lakitu_model
 from ctgp_install.__main__ import main, verify_nsp
 from ctgp_install.builder import build_files, write_sd_zip
 from ctgp_install.assets import resource_paths
@@ -78,6 +78,22 @@ class InstallerTests(unittest.TestCase):
         city_lighting = 'Course/CT_20/course.bgenv'
         assets = [final_lap, city_lighting, 'Audio/Resource/Stream/BGM_TITLE.bfstm']
         self.assertEqual(list(resource_paths(assets)), [(final_lap, final_lap)])
+
+    def test_lakitu_model_is_selected_without_other_racecommon_files(self):
+        board = 'RaceCommon/JugemObj/JugemObj.bfres'
+        inputs = [board, 'RaceCommon/JugemObj/other.bfres', 'skyline/plugins/CTGPDX.nro']
+        self.assertEqual(list(resource_paths(inputs)), [(board, board)])
+
+    def test_reject_incompatible_lakitu_model(self):
+        board = 'RaceCommon/JugemObj/JugemObj.bfres'
+        archive = self.root / 'ctgp.zip'
+        for size in (4, 7684736):
+            with self.subTest(size=size):
+                with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+                    bundle.writestr('Course/CT_00/course_model.szs', b'course')
+                    bundle.writestr(board, b'FRES' + bytes(size - 4))
+                with zipfile.ZipFile(archive) as bundle, self.assertRaisesRegex(ValueError, 'Lakitu'):
+                    read_lakitu_model(ZipRomFs(bundle))
 
     def test_ctgp_arrow_is_taken_from_the_original_back_button(self):
         def sarc(content, name=None):

@@ -21,6 +21,7 @@ LARGER_BUFFER_WORDS = (0xB20C03E8, 0xF2A00A08)
 # Main-side patches for the supported 4.0.1 program image
 #   kind 'bl'/'b' -> branch to hook slot <argument>; kind 'raw' -> literal words.
 MAIN_PATCHES = [
+    (0x10FAEC, 'b', 'shim_lap_board'),  # JugemObjLap_ftp frame for CTGP two- and five-lap races
     (0x494E44, 'b', 'shim_isdlc'),  # Page_CourseBase::isDLC entry: custom cups are unlocked
     (0x494C24, 'bl', 'shim_setcup_grid'),  # updateCupUI: 12-button loop asks the module which cup to show
     (0x494FFC, 'bl', 'shim_title'),  # changeCup_: cup title text

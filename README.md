@@ -20,6 +20,8 @@ In **VS Race → Courses**, pick how you want to race.
 
 The pool has up to 160 tracks. The game's Race Count options are unchanged, with a maximum of 96 races per series when available.
 
+**Upgrading for the lap signs** — Rebuild the SD files with this installer and your original CTGP Deluxe 1.1.1 archive. The two- and five-lap tracks use CTGP’s Lakitu model at `romfs/RaceCommon/JugemObj/JugemObj.bfres`. Updating only the picker IPS and `subsdk1` leaves the extra signs missing. The race lengths are unchanged.
+
 The desktop launcher uses Tk. For the command-line equivalent, run this from the extracted installer folder with the version you checked on your Switch and a new output directory. Both methods build and verify the same SD ZIP offline.
 
 ```sh
