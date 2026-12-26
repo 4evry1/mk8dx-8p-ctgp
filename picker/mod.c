@@ -25,6 +25,7 @@ static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
 
 #include "names.inc"   /* CUP_NAMES[16], COURSE_NAMES[64]: UTF-16, generated */
 #include "navigation.h"
+#include "random_series.h"
 
 // ---- addresses in main (4.0.1, build 158C0C73...) ----
 #define FN_SETCUP        0x43BB68  /* Control_CupButton::setCup(ECup const&, DLCState const&) */
@@ -46,23 +47,48 @@ static inline u64 main_base(void) { return (u64)__module_start - MAIN_DELTA; }
 static const u8 RETAIL_CUP[2][6] = { {0, 1, 2, 3, 8, 10}, {4, 5, 6, 7, 9, 11} };
 
 struct CourseInfo { int course_id; int prefix_msg; int name_msg; u8 is_dlc; u8 pad[3]; };
+_Static_assert(CUSTOM_CUPS * 4 == CUSTOM_COURSES, "VS pool must include every CTGP course");
+
+struct RandomSeries {
+    int count;
+    signed char courses[MAX_RACES];  // -1 for an unmodified retail course
+    signed char slots[MAX_RACES];
+};
 
 // ---- state ----
 int g_column;            // leftmost visible column, 0..13
-int g_series_cup = -1;   // CTGP cup (0..15) of the running series, or -1
+static struct RandomSeries random_series;  // UI thread only
 void *g_preview_tex[64]; // CTGP course preview pictures, loaded at boot
 int g_title_cup;         // cup changeCup_ is currently filling in
 int g_course_slot;      // which of the 4 course buttons changeCup_ is filling
 static int card_course = -1;
 static void *navigation_arrow;
 
-// Race setup publishes the selected cup to asynchronous file opens.
-static void set_series_cup(int cup) {
-    __atomic_store_n(&g_series_cup, cup, __ATOMIC_RELAXED);
+// The loader can open files asynchronously. Publish the current cup and
+// all four host redirects together so a reader never sees a partial change.
+struct RaceRoutes { signed char courses[4]; int cup; } __attribute__((aligned(8)));
+static struct RaceRoutes active_routes = {{-1, -1, -1, -1}, -1};
+
+static struct RaceRoutes cup_routes(int cup) {
+    struct RaceRoutes routes = {{-1, -1, -1, -1}, cup};
+    if (cup >= 0)
+        for (int i = 0; i < 4; i++)
+            routes.courses[i] = cup * 4 + i;
+    return routes;
 }
 
-static int series_cup(void) {
-    return __atomic_load_n(&g_series_cup, __ATOMIC_RELAXED);
+static void publish_routes(struct RaceRoutes routes) {
+    __atomic_store(&active_routes, &routes, __ATOMIC_RELAXED);
+}
+
+static void set_series_cup(int cup) {
+    publish_routes(cup_routes(cup));
+}
+
+static struct RaceRoutes race_routes(void) {
+    struct RaceRoutes routes;
+    __atomic_load(&active_routes, &routes, __ATOMIC_RELAXED);
+    return routes;
 }
 
 // 4.0.1 vtable address points stored by the Grand Prix and VS constructors.
@@ -305,6 +331,7 @@ void grid_setcup(void *button, int *cup, int *state, void *page, long index) {
 const void *title_text(u32 message_id, int *cup) {
     g_course_slot = 0;
     g_title_cup = *cup;
+    random_series.count = 0;
     set_series_cup(-1);  // back on a course page: no series is running
     if (*cup >= CUSTOM_BASE && *cup < CUSTOM_BASE + CUSTOM_CUPS)
         return CUP_NAMES[*cup - CUSTOM_BASE];
@@ -381,18 +408,11 @@ void *load_tail(void *course_tex, int *course_id, int load) {
 }
 
 // ---- launching ----
-// Every race start goes through ui::SetNextCourse(CourseInfo const&). The
-// caller's return address says which flow it is:
-//   VS course pick, Grand Prix start and Time Trials start read the cup chosen on the course page
-//   (CommonInfo+0x2084); "next race of the series" keeps the current series;
-//   every other caller (random / in-order VS, battle, ...) is a retail series.
-// The game announces the next race while the current one is still loading, so
-// only the series is tracked here; which CTGP course a file or a name belongs
-// to is decided from the host course it refers to.
-// A CTGP cup arrives as cup id 0x100+n; stock tables clamp it to entry 0, so
-// its four races are the Mushroom Cup courses in order, used here as hosts.
+// SetNextCourse announces the next race while the current one is loading.
+// Publish redirects on series start and actual race-index changes only.
 #define FN_GETUIHEAP    0x8BF0B0  /* gear::GetUIHeap(EUIHeapID const&) */
 #define RET_VS_PICK     0x49849C  /* in Page_CourseVS::onHandler_ */
+#define RET_VS_RANDOM   0x4FCB1C  /* after the local VS Random series builder */
 #define RET_GP_START    0x4FB658  /* in the Grand Prix series builder */
 #define RET_TT_START     0x4A3AB8  /* Time Trials ghost page starting the race */
 #define RET_NEXT_RACE   0x41FE58  /* next entry of the series list */
@@ -403,15 +423,108 @@ static char *common_info(void) {
     return heap ? *(char **)((char *)heap + 0x30) : 0;
 }
 
-void setnext_entry(struct CourseInfo *info, u64 return_address) {
-    u64 caller = return_address - main_base();
-    char *common = common_info();
-    if (common && (caller == RET_VS_PICK || caller == RET_GP_START || caller == RET_TT_START)) {
-        int cup = *(int *)(common + 0x2084);
-        set_series_cup((cup >= CUSTOM_BASE && cup < CUSTOM_BASE + CUSTOM_CUPS) ? cup - CUSTOM_BASE : -1);
-    } else if (caller != RET_NEXT_RACE) {
-        set_series_cup(-1);
+// Same unlocked-course query and RNG stream as the 4.0.1 random builder.
+#define FN_VS_COLLECT   0x3FB2B4
+#define FN_VS_RANDOM    0x3FBCF4
+#define FN_RANDOM_WORD  0x61E840
+#define GOT_RANDOM_MGR  0x1306E70
+#define VS_RNG_OFFSET   0x78  /* stream 1 at 0x68 + 1 * 0x10 */
+
+struct CourseList {
+    int count, capacity;
+    const struct CourseInfo **entries;
+};
+
+// 4.0.1 reuses scenery when the course ID stays the same. Reserve the
+// preceding host and the next retail ID without changing the random draw.
+static void assign_hosts(struct RandomSeries *series, struct CourseInfo *out,
+                         const struct CourseInfo *hosts) {
+    for (int i = 0; i < series->count; i++) {
+        int custom = series->courses[i];
+        if (custom < 0)
+            continue;
+        int previous = i ? out[i - 1].course_id : -1;
+        int next = i + 1 < series->count && series->courses[i + 1] < 0 ? out[i + 1].course_id : -1;
+        for (int offset = 0; offset < 4; offset++) {
+            int slot = (custom + offset) % 4;
+            if (hosts[slot].course_id != previous && hosts[slot].course_id != next) {
+                series->slots[i] = slot;
+                out[i] = hosts[slot];
+                break;
+            }
+        }
     }
+}
+
+static int draw_vs_series(struct RandomSeries *series, struct CourseInfo *out, int races,
+                          const struct CourseInfo *hosts, const struct CourseInfo *const *retail,
+                          int eligible, RandomWord draw, void *rng) {
+    series->count = 0;
+    CoursePool pool;
+    int remaining = init_pool(pool, eligible, races);
+    if (!remaining)
+        return 0;
+    for (int i = 0; i < races; i++) {
+        int course = take_course(pool, &remaining, draw(rng));
+        if (course < eligible) {
+            out[i] = *retail[course];
+            series->courses[i] = -1;
+        } else {
+            series->courses[i] = course - eligible;
+        }
+    }
+    series->count = races;
+    assign_hosts(series, out, hosts);
+    return 1;
+}
+
+void build_vs_random(const struct CourseInfo *hosts, struct CourseInfo *out, int races) {
+    const struct CourseInfo *retail[MAX_RACES];
+    struct CourseList list = {0, MAX_RACES, retail};
+    MAIN_FN(void, FN_VS_COLLECT, const struct CourseInfo *, struct CourseList *, int, void *)
+        (hosts, &list, 0, 0);
+    char *manager = **(char ***)(main_base() + GOT_RANDOM_MGR);
+    if (!draw_vs_series(&random_series, out, races, hosts, retail, list.count,
+                        MAIN_FN(u32, FN_RANDOM_WORD, void *), manager + VS_RNG_OFFSET)) {
+        MAIN_FN(int, FN_VS_RANDOM, const struct CourseInfo *, struct CourseInfo *, int, int, void *, void *)
+            (hosts, out, races, 1, 0, 0);
+        return;
+    }
+    for (int i = races; i < MAX_RACES; i++)
+        out[i] = (struct CourseInfo){-1, -1, -1, 0, {0}};
+}
+
+void advance_vs_race(int index) {
+    if (!random_series.count)
+        return;
+    struct RaceRoutes routes = cup_routes(-1);
+    if ((u32)index < (u32)random_series.count) {
+        int current = random_series.courses[index];
+        routes.cup = current < 0 ? -1 : current / 4;
+        // The game can request the next course before it advances the index.
+        // Adjacent races have distinct IDs, so both routes can coexist.
+        for (int i = index; i < random_series.count && i <= index + 1; i++)
+            if (random_series.courses[i] >= 0)
+                routes.courses[(int)random_series.slots[i]] = random_series.courses[i];
+    }
+    publish_routes(routes);
+}
+
+static void select_series(u64 caller, int cup) {
+    if (caller == RET_NEXT_RACE)
+        return;
+    if (caller == RET_VS_RANDOM && random_series.count) {
+        advance_vs_race(0);
+        return;
+    }
+    random_series.count = 0;
+    int picked = caller == RET_VS_PICK || caller == RET_GP_START || caller == RET_TT_START;
+    set_series_cup(picked && cup >= CUSTOM_BASE && cup < CUSTOM_BASE + CUSTOM_CUPS ? cup - CUSTOM_BASE : -1);
+}
+
+void setnext_entry(struct CourseInfo *info, u64 return_address) {
+    char *common = common_info();
+    select_series(return_address - main_base(), common ? *(int *)(common + 0x2084) : -1);
 }
 
 // The trophy icon on the Grand Prix page reads save data indexed by cup.
@@ -431,18 +544,18 @@ void trophy_set(void *icon, int *engine, int *cup_copy, int *cup) {
 #define CUP_MESSAGE_TABLE 0xF26C44   /* cup id -> cup name message id */
 
 const void *message_override(u32 message_id) {
-    int cup = series_cup();
-    if (cup < 0)
+    struct RaceRoutes routes = race_routes();
+    if (routes.cup < 0)
         return 0;
     if (message_id == *(u32 *)(main_base() + CUP_MESSAGE_TABLE))   // Mushroom Cup
-        return CUP_NAMES[cup];
+        return CUP_NAMES[routes.cup];
     char *common = common_info();
     if (!common)
         return 0;
     const struct CourseInfo *hosts = (const struct CourseInfo *)common;
     for (int i = 0; i < 4; i++)
-        if ((u32)hosts[i].name_msg == message_id)
-            return COURSE_NAMES[cup * 4 + i];
+        if ((u32)hosts[i].name_msg == message_id && routes.courses[i] >= 0)
+            return COURSE_NAMES[(int)routes.courses[i]];
     return 0;
 }
 
@@ -507,7 +620,7 @@ static char *append(char *out, const char *text) {
     return out;
 }
 
-static int stream_path(const char *path, char *out, int size, int cup) {
+static int stream_path(const char *path, char *out, int size, struct RaceRoutes routes) {
     const char *name = path;
     while (*name && !starts_with(name, "Audio/Resource/Stream/pBGM_"))
         name++;
@@ -518,7 +631,9 @@ static int stream_path(const char *path, char *out, int size, int cup) {
         const char *suffix = after_prefix(stem, HOST_BGM[slot]);
         if (!suffix || (!equals(suffix, "_N.bfstm") && !equals(suffix, "_F.bfstm")))
             continue;
-        int course = cup * 4 + slot;
+        int course = routes.courses[slot];
+        if (course < 0)
+            return 0;
         while (path < stem)
             *out++ = *path++;
         out = append(out, MUSIC_STEMS[course]);
@@ -549,17 +664,17 @@ static void trace_stream(const char *path) {
 }
 #endif
 
-// While a CTGP series runs, a path naming a host course (Mushroom Cup course j)
-// belongs to CTGP course cup*4+j: replace every occurrence of the host name
-// with CT_xx. Returns 0 when the path names no host.
-static int redirect(const char *path, char *out, int size, int cup) {
+// Replace every occurrence of an assigned host name with its CT_xx.
+static int redirect(const char *path, char *out, int size, struct RaceRoutes routes) {
     const char *host = 0;
     int ct = -1;
     for (const char *p = path; *p && !host; p++)
         for (int j = 0; j < 4; j++)
             if (starts_with(p, HOST_DIR[j])) {
                 host = HOST_DIR[j];
-                ct = cup * 4 + j;
+                ct = routes.courses[j];
+                if (ct < 0)
+                    return 0;
                 break;
             }
     int n = 0;
@@ -570,13 +685,13 @@ static int redirect(const char *path, char *out, int size, int cup) {
         for (const char *p = path; *p && !hit; p++)
             if (starts_with(p, RETAIL))
                 hit = p;
-        if (!hit)
+        if (!hit || routes.cup < 0)
             return 0;
         for (const char *p = path; p < hit && n < size - 64; p++)
             out[n++] = *p;
         for (const char *p = "ym_CupIcon"; *p; p++)
             out[n++] = *p;
-        for (const char *p = CUP_ICON_NAMES[cup]; *p; p++)
+        for (const char *p = CUP_ICON_NAMES[routes.cup]; *p; p++)
             out[n++] = *p;
         for (const char *p = hit + sizeof RETAIL - 2; *p && n < size - 1; p++)
             out[n++] = *p;
@@ -601,11 +716,12 @@ static int redirect(const char *path, char *out, int size, int cup) {
 
 u32 open_hook(void *handle, const char *path, int mode) {
     void *slot = (void *)(main_base() + GOT_OPENFILE);
-    int cup = series_cup();
-    if (cup >= 0) {
+    struct RaceRoutes routes = race_routes();
+    if (routes.cup >= 0 || routes.courses[0] >= 0 || routes.courses[1] >= 0 ||
+        routes.courses[2] >= 0 || routes.courses[3] >= 0) {
         char buffer[512];
-        int is_ctgp_stream = stream_path(path, buffer, sizeof buffer, cup);
-        if (is_ctgp_stream || redirect(path, buffer, sizeof buffer, cup)) {
+        int is_ctgp_stream = stream_path(path, buffer, sizeof buffer, routes);
+        if (is_ctgp_stream || redirect(path, buffer, sizeof buffer, routes)) {
             u32 result = call_slot(handle, buffer, mode, slot);
             if (result == 0) {
 #ifdef CTGP_TRACE_AUDIO

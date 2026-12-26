@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "random_series.h"  // The draw must work without the game's course layout.
 #include "mod.c"
 
 char __module_start[1];
@@ -23,7 +24,121 @@ static size_t pane_position(const unsigned char *layout, size_t size, const char
     return size;
 }
 
+static u32 test_draw(void *state) {
+    u32 *seed = state;
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed;
+}
+
+static u32 same_host_draw(void *state) {
+    // With 48 retail entries, select CT_00, CT_3C, then Mario Kart Stadium.
+    // Picks 48/112, 108/111 and 0/110 use the same host for all three races.
+    static const u32 words[] = {0x6E000000u, 0xFA000000u, 0};
+    int *index = state;
+    assert(*index < 3);
+    return words[(*index)++];
+}
+
+static u32 sparse_draw(void *state) {
+    // Select logical indices 0, 1 and 2 as the pool shrinks from 67 to 65.
+    static const u32 words[] = {0, 0x06000000u, 0x0A000000u};
+    int *index = state;
+    assert(*index < 3);
+    return words[(*index)++];
+}
+
+static void test_vs_random(void) {
+    struct CourseInfo courses[96], output[96];
+    const struct CourseInfo *eligible[96];
+    for (int i = 0; i < 96; i++) {
+        courses[i] = (struct CourseInfo){i, 100 + i, 200 + i, i >= 48, {0}};
+        eligible[i] = &courses[i];
+    }
+    // Cover both extremes of Booster availability and an incomplete set of cups.
+    for (int count = 48; count <= 96; count += 24) {
+        int reached[160] = {0};
+        for (u32 run = 1; run <= 128; run++) {
+            u32 seed = run * 7919u;
+            int seen[160] = {0};
+            int races = run % 2 ? 4 : 96;
+            memset(output, 0xFF, sizeof output);
+            assert(draw_vs_series(&random_series, output, races, courses, eligible, count, test_draw, &seed));
+            select_series(RET_VS_RANDOM, -1);
+            for (int i = 0; i < races; i++) {
+                if (i) advance_vs_race(i);
+                struct RaceRoutes routes = race_routes();
+                int cup = routes.cup;
+                select_series(RET_NEXT_RACE, -1);
+                assert(race_routes().cup == cup);
+                int id = output[i].course_id;
+                if (i) assert(output[i - 1].course_id != id);
+                assert(id >= 0 && id < count);
+                assert(!memcmp(&output[i], &courses[id], sizeof output[i]));
+                assert(cup >= -1 && cup < 16);
+                if (cup >= 0) {
+                    assert(id < 4);
+                    assert(routes.courses[id] >= 0 && routes.courses[id] / 4 == cup);
+                    id = 96 + routes.courses[id];
+                } else if (id < 4) {
+                    assert(routes.courses[id] == -1);
+                }
+                assert(!seen[id]++);
+                reached[id]++;
+            }
+            if (races < 96) assert(output[races].course_id == -1);
+            advance_vs_race(races);
+            assert(race_routes().cup == -1);
+        }
+        for (int i = 0; i < 160; i++)
+            assert((reached[i] > 0) == (i < count || i >= 96));
+    }
+    // The game can return noncontiguous DLC records in a different order.
+    const struct CourseInfo *sparse[] = {&courses[85], &courses[7], &courses[60]};
+    int sparse_index = 0;
+    assert(draw_vs_series(&random_series, output, 3, courses, sparse, 3, sparse_draw, &sparse_index));
+    for (int i = 0; i < 3; i++) {
+        assert(random_series.courses[i] == -1);
+        assert(!memcmp(&output[i], sparse[i], sizeof output[i]));
+    }
+    // Three different courses can all use the same Mushroom Cup host.
+    int index = 0;
+    assert(draw_vs_series(&random_series, output, 3, courses, eligible, 48, same_host_draw, &index));
+    // Reusing an ID on consecutive races makes 4.0.1 keep the old scenery.
+    assert(output[0].course_id != output[1].course_id);
+    assert(output[1].course_id != output[2].course_id);
+    assert(output[2].course_id == 0);
+    select_series(RET_VS_RANDOM, -1);
+    assert(race_routes().cup == 0);
+    char path[128];
+    assert(redirect("Course/Gu_FirstCircuit", path, sizeof path, race_routes()));
+    assert(!strcmp(path, "Course/CT_00"));
+    assert(redirect("Course/Gu_WaterPark", path, sizeof path, race_routes()));
+    assert(!strcmp(path, "Course/CT_3C"));
+    advance_vs_race(1);
+    assert(race_routes().cup == 15);
+    assert(!redirect("Course/Gu_FirstCircuit", path, sizeof path, race_routes()));
+    assert(redirect("Course/Gu_WaterPark", path, sizeof path, race_routes()));
+    assert(!strcmp(path, "Course/CT_3C"));
+    assert(stream_path("Audio/Resource/Stream/pBGM_WU_WATER_PARK_F.bfstm", path, sizeof path, race_routes()));
+    assert(strstr(path, MUSIC_STEMS[0x3C]));
+    advance_vs_race(2);
+    assert(race_routes().cup == -1);
+    select_series(RET_GP_START, CUSTOM_BASE + 2);
+    advance_vs_race(1);
+    assert(race_routes().cup == 2);
+    select_series(RET_VS_PICK, 0);
+    assert(race_routes().cup == -1);
+    select_series(RET_VS_RANDOM, CUSTOM_BASE);
+    assert(race_routes().cup == -1);
+    u32 seed = 1;
+    assert(!draw_vs_series(&random_series, output, 97, courses, eligible, 96, test_draw, &seed));
+    assert(!draw_vs_series(&random_series, output, 0, courses, eligible, 48, test_draw, &seed));
+    assert(!draw_vs_series(&random_series, output, 4, courses, eligible, 97, test_draw, &seed));
+    puts("Passed VS Random eligibility, unique draws, race transitions and reset checks.");
+}
+
 int main(int argc, char **argv) {
+    test_vs_random();
     if (argc == 3) {
         unsigned char stock[0x4000], expected[0x4000];
         FILE *input = fopen(argv[1], "rb"), *output = fopen(argv[2], "rb");
@@ -60,16 +175,16 @@ int main(int argc, char **argv) {
                      HOST_BGM[position], *phase);
             snprintf(expected, sizeof expected, "content://Audio/Resource/Stream/pBGM_%s_%c.bfstm",
                      MUSIC_STEMS[course], *phase);
-            assert(stream_path(source, result, sizeof result, cup));
+            assert(stream_path(source, result, sizeof result, cup_routes(cup)));
             assert(strcmp(result, expected) == 0);
-            assert(!stream_path(source, result, 8, cup));
+            assert(!stream_path(source, result, 8, cup_routes(cup)));
         }
     }
 
     assert(strcmp(MUSIC_STEMS[0x02], "Cnsw_33") == 0);
     assert(strcmp(MUSIC_STEMS[0x3D], "AGB_MARIO_CIRCUIT") == 0);
-    assert(!stream_path("content://Audio/Resource/Stream/BGM_TITLE.bfstm", result, sizeof result, 0));
-    assert(!stream_path("content://Audio/Resource/Stream/pBGM_WU_DOSSUN_B_F.bfstm", result, sizeof result, 0));
-    assert(!stream_path("content://Audio/Resource/Stream/pBGM_WU_CAKE_F.bfstm.backup", result, sizeof result, 0));
+    assert(!stream_path("content://Audio/Resource/Stream/BGM_TITLE.bfstm", result, sizeof result, cup_routes(0)));
+    assert(!stream_path("content://Audio/Resource/Stream/pBGM_WU_DOSSUN_B_F.bfstm", result, sizeof result, cup_routes(0)));
+    assert(!stream_path("content://Audio/Resource/Stream/pBGM_WU_CAKE_F.bfstm.backup", result, sizeof result, cup_routes(0)));
     puts("Passed 128 regular/final-lap routes, 128 short buffer checks, and unrelated stream exclusions.");
 }

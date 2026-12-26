@@ -10,6 +10,7 @@
     .hidden shim_setcourse
     .hidden shim_trophy
     .hidden shim_setnext_entry
+    .hidden shim_advance_vs_race
     .hidden shim_input
     .hidden shim_open
     .hidden shim_navigation_layout
@@ -63,6 +64,14 @@ shim_setcourse:
 shim_trophy:
     mov     x3, x19
     b       trophy_set
+
+// Both race-advance paths store the new index with the same registers.
+// Neither path uses caller-saved registers after the store.
+    .global shim_advance_vs_race
+shim_advance_vs_race:
+    str     w9, [x8, #0x1a44]
+    mov     w0, w9
+    b       advance_vs_race
 
 // Entry hook, ui::SetNextCourse(CourseInfo const&).
     .global shim_setnext_entry
